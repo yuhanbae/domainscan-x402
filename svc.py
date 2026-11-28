@@ -30,10 +30,27 @@ BASESCAN = os.environ.get("BASESCAN", "https://api.basescan.org/api")
 # NOTE: the EIP-712 domain name of Circle USDC is "USD Coin" (NOT "USDC") on both
 # Base mainnet (0x8335...) and Base Sepolia test USDC (0x036C...). Advertising
 # extra.name="USDC" makes every buyer produce an invalid signature.
+# EIP-712 domain names are PER TOKEN CONTRACT, verified live 2026-11-28 via the
+# PayAI verify oracle (wrong name => invalid_exact_evm_signature; right name =>
+# insufficient_balance):
+#   Base mainnet 0x8335...     name="USD Coin" v2 (native Circle USDC)
+#   Arbitrum     0xaf88...     name="USD Coin" v2
+#   Polygon      0x3c49...     name="USD Coin" v2
+#   Avalanche    0xb97e...     name="USD Coin" v2 (native USDC)
+#   Base SEPOLIA 0x036c...     name="USDC"      v2 <-- TEST USDC DIFFERS!
+#   Arbitrum Sepolia 0x75fa... name="USD Coin" v2
 ACCEPTS = [
     {"scheme": "exact", "payTo": PAYTO, "price": f"${PRICE}", "network": "eip155:8453",
      "extra": {"name": "USD Coin", "version": "2"}},
+    {"scheme": "exact", "payTo": PAYTO, "price": f"${PRICE}", "network": "eip155:42161",
+     "extra": {"name": "USD Coin", "version": "2"}},
+    {"scheme": "exact", "payTo": PAYTO, "price": f"${PRICE}", "network": "eip155:137",
+     "extra": {"name": "USD Coin", "version": "2"}},
+    {"scheme": "exact", "payTo": PAYTO, "price": f"${PRICE}", "network": "eip155:43114",
+     "extra": {"name": "USD Coin", "version": "2"}},
     {"scheme": "exact", "payTo": PAYTO, "price": f"${PRICE}", "network": "eip155:84532",
+     "extra": {"name": "USDC", "version": "2"}},
+    {"scheme": "exact", "payTo": PAYTO, "price": f"${PRICE}", "network": "eip155:421614",
      "extra": {"name": "USD Coin", "version": "2"}},
 ]
 
@@ -84,7 +101,8 @@ def _preview(ctx):
 
 facilitator = HTTPFacilitatorClient(FacilitatorConfig(url=FACILITATOR_URL))
 server = register_exact_evm_server(
-    x402ResourceServer(facilitator), ["eip155:8453", "eip155:84532"]
+    x402ResourceServer(facilitator),
+    ["eip155:8453", "eip155:42161", "eip155:137", "eip155:43114", "eip155:84532", "eip155:421614"],
 )
 
 
