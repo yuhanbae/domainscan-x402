@@ -1,0 +1,7 @@
+venv/
+__pycache__/
+sales.jsonl
+svc.log
+cf.log
+wallet.json
+*.bak
