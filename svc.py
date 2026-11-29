@@ -28,6 +28,24 @@ try:
     import domintel as _di
 except Exception:  # noqa: BLE001
     _di = None
+
+# SEC EDGAR insider extractor lives in ~/bin as a CLI script (hyphen in the
+# filename, so it cannot be a plain import). Load it by file location.
+_edgar = None
+def _edgar_module():
+    global _edgar
+    if _edgar is not None:
+        return _edgar
+    try:
+        import importlib.util
+        p = os.path.expanduser(os.environ.get("EDGAR_SCRIPT", "~/bin/edgar-insider.py"))
+        spec = importlib.util.spec_from_file_location("edgar_insider", p)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        _edgar = m
+    except Exception:  # noqa: BLE001
+        _edgar = None
+    return _edgar
 from dataclasses import dataclass
 
 from fastapi import FastAPI
@@ -46,6 +64,7 @@ PRICE = os.environ.get("PRICE_USD", "0.05")
 PRICE_PROFILE = os.environ.get("PRICE_PROFILE_USD", "0.01")   # RDAP + DNS
 PRICE_BULK = os.environ.get("PRICE_BULK_USD", "0.03")         # up to 10 domains
 PRICE_INTEL = os.environ.get("PRICE_INTEL_USD", "0.10")       # full one-call profile
+PRICE_EDGAR = os.environ.get("PRICE_EDGAR_USD", "0.10")       # SEC EDGAR insider activity
 FACILITATOR_URL = os.environ.get("FACILITATOR", "https://facilitator.payai.network")
 PORT = int(os.environ.get("PORT", "8000"))
 BASESCAN = os.environ.get("BASESCAN", "https://api.basescan.org/api")
@@ -103,6 +122,9 @@ Pricing ladder:
   GET  /intel/{domain}     $0.10  complete one-call profile: RDAP + WHOIS registry
                                   record + DNS + live TLS SANs + mail posture
                                   + evidence-only risk flags
+  GET  /edgar/{ticker}     $0.10  SEC EDGAR insider activity for one ticker: Form 4
+                                  transactions (P/S) and Form 3 openings in the
+                                  window, ranked, live source link per row
 
 Free, no payment: /preview/{domain} (live sample), /healthz, /sales,
 /openapi.json, /llms.txt, /.well-known/x402.json, /.well-known/mcp.json,
@@ -130,6 +152,36 @@ bazaar_ext_get = declare_discovery_extension(
                                                   "example": "solana.com"}},
                         "required": ["domain"]},
 )
+
+def _edgar_preview(ticker):
+    t = (ticker or "").strip().upper()
+    m = _edgar_module()
+    if m is None or not t or len(t) > 10 or not t.isalnum():
+        return {"error": "ticker must be 1-10 alphanumeric characters",
+                "example": "AAPL"}
+    try:
+        cik = m.ticker_map().get(t)
+    except Exception:  # noqa: BLE001
+        return {"error": "ticker map unavailable"}
+    if not cik:
+        return {"error": f"{t}: not in SEC company_tickers.json", "example": "AAPL"}
+    try:
+        filings = m.fetch_filings(cik, {"4"}, 30)
+    except Exception:  # noqa: BLE001
+        filings = []
+    return {"ticker": t, "issuer_cik": cik,
+            "form4_filings_last_30d": len(filings),
+            "note": ("preview shows metadata only; the paid response carries the "
+                     "parsed transactions with source links"),
+            "example": "AAPL"}
+
+
+def _preview_edgar(ctx):
+    # ctx is an HTTPRequestContext (not a dict): the same attribute access the
+    # domain previews use. The ticker arrives as the path tail. The return must
+    # be an HTTPResponseBody (the middleware reads .content_type off it).
+    tick = (ctx.decoded_path or ctx.path or "").rsplit("/", 1)[-1] or "AAPL"
+    return HTTPResponseBody("application/json", _edgar_preview(tick))
 
 def unpaid_body(ctx):
     """Free live preview in every 402 body (NIMATRON pattern)."""
@@ -180,6 +232,11 @@ bazaar_bulk = declare_discovery_extension(
                                              "items": {"type": "string"}}},
                   "required": ["domains"]},
     body_type="json")
+bazaar_edgar = declare_discovery_extension(
+    path_params_schema={"type": "object",
+                        "properties": {"ticker": {"type": "string",
+                                                  "example": "AAPL"}},
+                        "required": ["ticker"]})
 
 routes = {
     "GET /profile/:domain": {
@@ -217,6 +274,15 @@ routes = {
         "extensions": bazaar_ext,
         "unpaid_response_body": unpaid_body,
     },
+    "GET /edgar/:ticker": {
+        "accepts": _acc(PRICE_EDGAR),
+        "description": ("SEC EDGAR insider activity for one ticker from the filing "
+                        "documents themselves: Form 4 transactions (code P/S) and Form 3 "
+                        "openings in the window, ranked, with a live source link per row. "
+                        "$0.10 USDC."),
+        "extensions": bazaar_edgar,
+        "unpaid_response_body": _preview_edgar,
+    },
 }
 
 app = FastAPI(title="domainscan-x402")
@@ -241,11 +307,12 @@ async def x402_middleware(request, call_next):
                 request.url.path.startswith("/dossier") or
                 request.url.path.startswith("/profile") or
                 request.url.path.startswith("/intel") or
-                request.url.path.startswith("/bulk")):
+                request.url.path.startswith("/bulk") or
+                request.url.path.startswith("/edgar")):
             with open(SALES_LOG, "a") as f:
                 f.write(json.dumps({"ts": str(datetime.datetime.now(datetime.timezone.utc)),
                                     "domain": (request.url.path.rsplit("/", 1)[-1]
-                                               if request.url.path.startswith("/dossier")
+                                               if request.url.path.startswith(("/dossier", "/edgar"))
                                                else "post-scan"),
                                     "paid": True,
                                     "route": request.url.path}) + "\n")
@@ -378,6 +445,60 @@ async def intel_route(domain: str):
         return JSONResponse({"error": "domintel unavailable"})
     return JSONResponse(_di.intel(domain))
 
+
+def _edgar_report(ticker, days=30, forms="4"):
+    """Deterministic insider extract for one ticker. Every number comes from the
+    filing XML on sec.gov; unparseable rows are kept as 'n/a', never invented."""
+    m = _edgar_module()
+    if m is None:
+        return {"error": "edgar module unavailable"}
+    t = (ticker or "").strip().upper()
+    if not t or len(t) > 10 or not t.isalnum():
+        return {"error": "ticker must be 1-10 alphanumeric characters"}
+    try:
+        cik = m.ticker_map().get(t)
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"ticker map unavailable: {str(e)[:80]}"}
+    if not cik:
+        return {"error": f"{t}: not in SEC company_tickers.json"}
+    forms_set = {f.strip() for f in str(forms).split(",") if f.strip()} or {"4"}
+    rows, filings = [], 0
+    try:
+        for form, fd, acc, doc, url in m.fetch_filings(cik, forms_set, min(int(days), 365)):
+            filings += 1
+            xml = m.get_text(url)
+            if xml is None:
+                continue
+            parsed = (m.parse_form4(xml) if form == "4"
+                      else m.parse_form3(xml, url))
+            for r in parsed:
+                r["ticker"] = t
+                r["filed"] = fd
+                r["source_url"] = url
+                rows.append(r)
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"edgar fetch failed: {str(e)[:80]}", "partial_rows": len(rows)}
+    buys = [r for r in rows if r.get("transaction_code") == "P"]
+    sells = [r for r in rows if r.get("transaction_code") == "S"]
+    initial = [r for r in rows if r.get("transaction_code") == "INITIAL"]
+    owners = sorted({r.get("reporting_owner", "") for r in rows if r.get("reporting_owner")})
+    return {"ticker": t, "issuer_cik": cik, "window_days": int(days),
+            "source": "data.sec.gov submissions + Archives XML (public, no key)",
+            "filings_in_window": filings,
+            "summary": {"transactions": len(rows), "purchases_P": len(buys),
+                        "sales_S": len(sells), "form3_openings": len(initial),
+                        "distinct_reporting_owners": len(owners),
+                        "cluster_signal": (len(sells) >= 2 and len(owners) >= 2)},
+            "reporting_owners": owners[:25],
+            "rows": rows[:200]}
+
+
+@app.get("/edgar/{ticker}")
+async def edgar_route(ticker: str, days: int = 30, forms: str = "4"):
+    return JSONResponse(_edgar_report(ticker, days=days, forms=forms))
+
+
+
 ART_PATH = os.environ.get("ART_PATH",
                            os.path.expanduser("~/x402svc/domainscan-1200x630.png"))
 
@@ -498,10 +619,13 @@ async def openapi():
                                  "USDC on Base over x402 v2. No account, no API key."),
                  "x-ladder": {"profile": "$0.01", "bulk": "$0.03",
                               "dossier": "$0.05", "scan": "$0.05",
-                              "intel": "$0.10",
+                              "intel": "$0.10", "edgar": "$0.10",
                               "evidence": ("priced against measured x402 settlement volume: "
-                                           "$115,599.76 settled across 24,073 resources, "
-                                           "$6,371.72 inside domains/dns, paid median $0.01")}},
+                                           "$115,796.73 settled across 33,348 resources "
+                                           "(bazaar pull 2026-11-29); domains/dns 4,056 "
+                                           "resources / $3,831.32 median $0.01; SEC-EDGAR-insider "
+                                           "keywords 1,566 resources / $9,382.48 median $0.01, "
+                                           "settled operators observed at $0.02-$0.25")}},
         "servers": [{"url": os.environ.get("PUBLIC_URL",
                                           "https://adware-pressing-gene-house.trycloudflare.com")}],
         "paths": {
@@ -523,6 +647,10 @@ async def openapi():
                              "properties": {"domains": {"type": "array",
                                                         "items": {"type": "string"}}},
                              "required": ["domains"]}),
+            "/edgar/{ticker}": _oa_op(PRICE_EDGAR,
+                "SEC EDGAR insider activity: Form 4 transactions (P/S) and Form 3 "
+                "openings in the window, ranked, live source link per row", "get",
+                path_param="ticker"),
         },
         "components": {},
     })
@@ -613,6 +741,9 @@ def _agent_card():
                      "input": {"domain": "string"}},
             "intel": {"method": "GET", "path": "/intel/{domain}",
                       "price": f"${PRICE_INTEL}", "input": {"domain": "string"}},
+            "edgar": {"method": "GET", "path": "/edgar/{ticker}",
+                      "price": f"${PRICE_EDGAR}", "input": {"ticker": "string",
+                                                            "days": "int (default 30)"}},
         },
         "free_preview": "/preview/{domain}",
         "free_endpoints": ["/healthz", "/sales", "/openapi.json", "/llms.txt",
@@ -679,6 +810,18 @@ async def mcp_manifest():
                              "flags. $0.10"),
              "endpoint": "GET /intel/{domain}", "input_schema": dom,
              "price": f"${PRICE_INTEL}"},
+            {"name": "edgar_insider_activity",
+             "description": ("SEC EDGAR insider activity for one ticker: Form 4 "
+                             "transactions (P/S) and Form 3 openings in the window, "
+                             "ranked, live source link per row. $0.10"),
+             "endpoint": "GET /edgar/{ticker}",
+             "input_schema": {"type": "object",
+                              "properties": {"ticker": {"type": "string",
+                                                        "example": "AAPL"},
+                                             "days": {"type": "integer",
+                                                      "default": 30}},
+                              "required": ["ticker"]},
+             "price": f"${PRICE_EDGAR}"},
             {"name": "domain_preview",
              "description": "Free live sample of the snapshot output, no payment.",
              "endpoint": "GET /preview/{domain}", "input_schema": dom, "price": "free"},
@@ -696,7 +839,8 @@ async def x402json():
                                      "bulk": f"${PRICE_BULK}",
                                      "dossier": "$0.05",
                                      "scan": f"${PRICE}",
-                                     "intel": f"${PRICE_INTEL}"},
+                                     "intel": f"${PRICE_INTEL}",
+                                     "edgar": f"${PRICE_EDGAR}"},
                          "network": ["eip155:8453", "eip155:84532"],
                          "facilitator": FACILITATOR_URL, "bazaar": True,
                          "endpoint": "/scan",
