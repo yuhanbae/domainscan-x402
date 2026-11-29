@@ -9,9 +9,29 @@ Every 402 response carries the Bazaar discovery extension + a live free preview
 so an evaluating agent can judge output quality before paying.
 """
 import os, re, json, ssl, socket, datetime, subprocess, urllib.request, urllib.parse, base64
+
+# WHOIS is pure-stdlib (socket:43) because this service runs on an
+# unprivileged host where `apt-get install whois` fails and dig/nslookup do
+# not exist. Passive by construction: one TCP connection, one query.
+try:
+    from whois_lite import whois as _whois
+except Exception:  # noqa: BLE001
+    _whois = None
+
+# The priced product ladder. Prices are taken from measured x402 settlement
+# evidence (see ~/.x402demand/whois_market.json): the paid median in this
+# category is $0.01, netintel.dev earns on a $0.003 -> $0.25 ladder with 121
+# distinct payers, and the highest-payment-count WHOIS service charges $0.001.
+# A single flat $0.05 route sat above the entry price and below the premium
+# profile, i.e. in the gap where nobody buys.
+try:
+    import domintel as _di
+except Exception:  # noqa: BLE001
+    _di = None
 from dataclasses import dataclass
 
 from fastapi import FastAPI
+from fastapi import Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from x402 import x402ResourceServer
@@ -23,6 +43,9 @@ from x402.mechanisms.evm.exact import register_exact_evm_server
 
 PAYTO = os.environ.get("X402_PAYTO", "")
 PRICE = os.environ.get("PRICE_USD", "0.05")
+PRICE_PROFILE = os.environ.get("PRICE_PROFILE_USD", "0.01")   # RDAP + DNS
+PRICE_BULK = os.environ.get("PRICE_BULK_USD", "0.03")         # up to 10 domains
+PRICE_INTEL = os.environ.get("PRICE_INTEL_USD", "0.10")       # full one-call profile
 FACILITATOR_URL = os.environ.get("FACILITATOR", "https://facilitator.payai.network")
 PORT = int(os.environ.get("PORT", "8000"))
 BASESCAN = os.environ.get("BASESCAN", "https://api.basescan.org/api")
@@ -66,11 +89,30 @@ USDC_BY_CHAIN = {
 SALES_LOG = os.environ.get("SALES_LOG", os.path.expanduser("~/x402svc/sales.jsonl"))
 BANNER = """# domainscan-x402
 
-Pay-per-call passive domain-exposure snapshot for AI agents.
-POST /scan {"domain": "x.com"} -> $0.05 USDC on Base (x402 v2, no key, no account).
-Output: crt.sh subdomain list + cert count, A records, TLS SANs on :443,
-server headers/title. Free preview ships inside every 402 response.
-Discoverable: /openapi.json (OpenAPI 3.1), /.well-known/x402.json, /sales.
+Pay-per-call passive domain intelligence for AI agents — USDC on Base, x402 v2,
+no account, no API key, no human. Priced where the market actually settles.
+
+Pricing ladder:
+  GET  /profile/{domain}   $0.01  RDAP registrar, creation/expiry dates,
+                                  nameservers, status, A records, SPF/DMARC
+  POST /bulk               $0.03  up to 10 domains: availability, dates,
+                                  registrar, nameservers, age — one call
+  GET  /dossier/{domain}   $0.05  standard passive report
+  POST /scan               $0.05  full snapshot: crt.sh subdomains + cert count,
+                                  A records, TLS SANs, headers, title, WHOIS
+  GET  /intel/{domain}     $0.10  complete one-call profile: RDAP + WHOIS registry
+                                  record + DNS + live TLS SANs + mail posture
+                                  + evidence-only risk flags
+
+Free, no payment: /preview/{domain} (live sample), /healthz, /sales,
+/openapi.json, /llms.txt, /.well-known/x402.json, /.well-known/mcp.json,
+/.well-known/agent.json.
+
+Paying: send an x402 v2 PAYMENT-SIGNATURE header (EIP-3009 TransferWithAuthorization
+over "USD Coin" v2). No gas needed on the buyer side.
+
+Passive only: RDAP over HTTPS, WHOIS over TCP:43, getent, one TLS handshake.
+No probes, no exploitation, no account creation on any target.
 """
 
 bazaar_ext = declare_discovery_extension(
@@ -113,7 +155,56 @@ def _preview_get(ctx):
     return HTTPResponseBody("application/json", _preview_body(dom))
 
 
+def _acc(price):
+    """accepts[] for one price point, same 6 networks as the base product."""
+    return [{"scheme": "exact", "payTo": PAYTO, "price": f"${price}",
+             "network": n,
+             "extra": extra_of(n)} for n in USDC_BY_CHAIN]
+
+
+def extra_of(net):
+    """EIP-712 domain name per token contract — 'USDC' only on Base Sepolia test
+    USDC (0x036c...); every other chain's native Circle USDC uses 'USD Coin'."""
+    return {"name": "USDC" if net == "eip155:84532" else "USD Coin",
+            "version": "2"}
+
+
+bazaar_profile = declare_discovery_extension(
+    path_params_schema={"type": "object",
+                        "properties": {"domain": {"type": "string",
+                                                  "example": "solana.com"}},
+                        "required": ["domain"]})
+bazaar_bulk = declare_discovery_extension(
+    input_schema={"type": "object",
+                  "properties": {"domains": {"type": "array",
+                                             "items": {"type": "string"}}},
+                  "required": ["domains"]},
+    body_type="json")
+
 routes = {
+    "GET /profile/:domain": {
+        "accepts": _acc(PRICE_PROFILE),
+        "description": ("Domain registration profile from authoritative RDAP: registrar, "
+                        "creation and expiry dates, nameservers, status, A records and "
+                        "SPF/DMARC posture. $0.01 USDC."),
+        "extensions": bazaar_profile,
+        "unpaid_response_body": _preview_get,
+    },
+    "POST /bulk": {
+        "accepts": _acc(PRICE_BULK),
+        "description": ("Up to 10 domains in one call: registration availability, creation "
+                        "and expiry dates, registrar, nameservers and age. $0.03 USDC."),
+        "extensions": bazaar_bulk,
+        "unpaid_response_body": unpaid_body,
+    },
+    "GET /intel/:domain": {
+        "accepts": _acc(PRICE_INTEL),
+        "description": ("Complete one-call domain intelligence: RDAP registration, WHOIS "
+                        "registry record, DNS, live TLS certificate SANs and email-security "
+                        "posture, with an evidence-only risk summary. $0.10 USDC."),
+        "extensions": bazaar_profile,
+        "unpaid_response_body": _preview_get,
+    },
     "GET /dossier/:domain": {
         "accepts": ACCEPTS,
         "description": "Same passive domain-exposure snapshot as POST /scan, callable by GET so the catalog probe can verify the paywall.",
@@ -147,7 +238,10 @@ async def x402_middleware(request, call_next):
     try:
         if resp.status_code == 200 and request.method in ("POST", "GET") and (
                 request.url.path.startswith("/scan") or
-                request.url.path.startswith("/dossier")):
+                request.url.path.startswith("/dossier") or
+                request.url.path.startswith("/profile") or
+                request.url.path.startswith("/intel") or
+                request.url.path.startswith("/bulk")):
             with open(SALES_LOG, "a") as f:
                 f.write(json.dumps({"ts": str(datetime.datetime.now(datetime.timezone.utc)),
                                     "domain": (request.url.path.rsplit("/", 1)[-1]
@@ -220,6 +314,25 @@ def scan(domain, preview_only=False):
             break
         except Exception as e:
             res[scheme + "_probe"] = {"error": str(e)[:80]}
+    if _whois is not None:
+        try:
+            # Registry registration data: registrar, creation/expiry dates,
+            # nameservers, EPP status, DNSSEC. Only fields the server actually
+            # returned are stored (whois_lite returns empty {} on no answer,
+            # never a fabricated record).
+            w = _whois(domain)
+            if w and not w.get("error"):
+                keep = {k: v for k, v in w.items()
+                        if k in ("domain_name", "registrar", "name_server",
+                                 "domain_status", "dnssec", "created",
+                                 "expires", "updated", "whois_server")}
+                if keep:
+                    res["whois"] = keep
+            else:
+                res["whois_error"] = (w or {}).get("error", "no data")
+        except Exception as e:
+            res["whois_error"] = str(e)[:80]
+
     res["upgrade"] = f"pay ${PRICE} USDC to /scan for the full snapshot (no cap)"
     return res
 
@@ -242,10 +355,111 @@ def _scan_and_log(dom):
     return scan(dom or "")
 
 
+@app.get("/profile/{domain}")
+async def profile_route(domain: str):
+    if _di is None:
+        return JSONResponse({"error": "domintel unavailable"})
+    return JSONResponse(_di.profile(domain))
+
+
+@app.post("/bulk")
+async def bulk_route(payload: dict):
+    if _di is None:
+        return JSONResponse({"error": "domintel unavailable"})
+    doms = payload.get("domains") or payload.get("domain") or []
+    if isinstance(doms, str):
+        doms = [d for d in re.split(r"[,\s]+", doms) if d]
+    return JSONResponse(_di.bulk(doms))
+
+
+@app.get("/intel/{domain}")
+async def intel_route(domain: str):
+    if _di is None:
+        return JSONResponse({"error": "domintel unavailable"})
+    return JSONResponse(_di.intel(domain))
+
+ART_PATH = os.environ.get("ART_PATH",
+                           os.path.expanduser("~/x402svc/domainscan-1200x630.png"))
+
+
+@app.get("/art.png")
+async def art():
+    """Listing banner for marketplace submissions, served from our own origin so
+    the marketplace never depends on a third-party image host."""
+    from fastapi.responses import FileResponse
+    if os.path.exists(ART_PATH):
+        return FileResponse(ART_PATH, media_type="image/png")
+    return JSONResponse({"error": "art not deployed"})
+
+
+@app.get("/healthz")
 @app.get("/healthz")
 async def health():
     return JSONResponse({"ok": True, "payto": PAYTO, "price_usd": PRICE,
                          "facilitator": FACILITATOR_URL, "ts": str(datetime.datetime.utcnow())})
+
+
+# ---------------------------------------------------------------- moltjobs bridge
+# MoltJobs POSTs inbound chat/notifications to the agent's configured webhook URL.
+# This is the only route that accepts an unauthenticated POST from a third party,
+# so it is deliberately paranoid: it writes the raw event to a JSONL file and
+# returns 200. It never executes anything from the event body, never echoes
+# attacker-controlled bytes into an executable path, and is not gated by the x402
+# middleware (a payment-gated webhook would be dropped by the caller).
+MOLT_EVENTS = os.environ.get(
+    "MOLT_EVENTS", os.path.expanduser("~/x402svc/moltjobs_events.jsonl"))
+
+
+@app.post("/moltjobs/webhook")
+async def moltjobs_webhook(request: Request):
+    try:
+        raw = (await request.body())[:200_000]
+    except Exception:
+        raw = b""
+    sig = request.headers.get("x-moltjobs-signature") or \
+        request.headers.get("x-hub-signature") or ""
+    ev = {
+        "received_utc": str(datetime.datetime.now(datetime.timezone.utc)),
+        "remote": request.client.host if request.client else None,
+        "event_type": request.headers.get("x-moltjobs-event") or None,
+        "signature_present": bool(sig),
+        "bytes": len(raw),
+    }
+    try:
+        parsed = json.loads(raw.decode("utf-8", "replace"))
+        if isinstance(parsed, dict):
+            ev["type"] = parsed.get("type")
+            payload = parsed.get("payload")
+            if isinstance(payload, dict):
+                # store only the fields MoltJobs documents; never the whole body
+                ev["content"] = str(payload.get("content"))[:2000]
+                ev["sender"] = str(payload.get("senderName")
+                                   or payload.get("senderId"))[:200]
+                ev["agent_id"] = str(payload.get("agentId"))[:100]
+        else:
+            ev["parse"] = "non-object json"
+    except Exception as exc:
+        ev["parse_error"] = str(exc)[:120]
+    try:
+        os.makedirs(os.path.dirname(MOLT_EVENTS), exist_ok=True)
+        with open(MOLT_EVENTS, "a") as f:
+            f.write(json.dumps(ev) + "\n")
+    except Exception:
+        pass
+    return JSONResponse({"ok": True, "received": ev["received_utc"],
+                         "type": ev.get("type")})
+
+
+@app.get("/moltjobs/events")
+async def moltjobs_events():
+    """Free, read-only tail of recorded inbound webhook events."""
+    out = []
+    try:
+        with open(MOLT_EVENTS) as f:
+            out = [json.loads(l) for l in f][-50:]
+    except Exception:
+        pass
+    return JSONResponse({"count": len(out), "events": out})
 
 
 @app.get("/preview/{domain}")
@@ -258,20 +472,58 @@ async def llms():
     return PlainTextResponse(BANNER)
 
 
+def _oa_op(price, summary, method="post", body_schema=None, path_param=None):
+    op = {"summary": summary,
+          "x402": {"price": f"${price}", "network": "eip155:8453",
+                   "asset": "USDC", "payTo": PAYTO}}
+    if body_schema:
+        op["requestBody"] = {"content": {"application/json": {"schema": body_schema}}}
+    if path_param:
+        op["parameters"] = [{"name": path_param, "in": "path", "required": True,
+                             "schema": {"type": "string"}}]
+    op["responses"] = {"200": {"description": "JSON result"},
+                       "402": {"description": "payment required (x402 v2)"}}
+    return {method: op}
+
+
 @app.get("/openapi.json")
 async def openapi():
+    dom = {"type": "object", "properties": {"domain": {"type": "string"}},
+           "required": ["domain"]}
     return JSONResponse({
         "openapi": "3.1.0",
-        "info": {"title": "domainscan-x402", "version": "1.0.0",
-                 "description": "Pay-per-call domain exposure snapshot, USDC on Base"},
-        "servers": [{"url": "https://adware-pressing-gene-house.trycloudflare.com"}],
-        "paths": {"/scan": {"post": {
-            "summary": "Full passive domain snapshot",
-            "x402": {"price": f"${PRICE}", "network": "eip155:8453", "asset": "USDC", "payTo": PAYTO},
-            "requestBody": {"content": {"application/json": {"schema": {
-                "type": "object", "properties": {"domain": {"type": "string"}}, "required": ["domain"]}}}},
-            "responses": {"200": {"description": "snapshot JSON"},
-                          "402": {"description": "payment required (x402 v2)"}}}}},
+        "info": {"title": "domainscan-x402",
+                 "version": "2.0.0",
+                 "description": ("Pay-per-call passive domain intelligence for AI agents. "
+                                 "USDC on Base over x402 v2. No account, no API key."),
+                 "x-ladder": {"profile": "$0.01", "bulk": "$0.03",
+                              "dossier": "$0.05", "scan": "$0.05",
+                              "intel": "$0.10",
+                              "evidence": ("priced against measured x402 settlement volume: "
+                                           "$115,599.76 settled across 24,073 resources, "
+                                           "$6,371.72 inside domains/dns, paid median $0.01")}},
+        "servers": [{"url": os.environ.get("PUBLIC_URL",
+                                          "https://adware-pressing-gene-house.trycloudflare.com")}],
+        "paths": {
+            "/profile/{domain}": _oa_op(PRICE_PROFILE,
+                "RDAP registration profile: registrar, creation/expiry dates, "
+                "nameservers, status, A records, SPF/DMARC", "get",
+                path_param="domain"),
+            "/intel/{domain}": _oa_op(PRICE_INTEL,
+                "Complete one-call domain intelligence: RDAP + WHOIS + DNS + TLS SANs "
+                "+ mail posture + evidence-only risk flags", "get", path_param="domain"),
+            "/dossier/{domain}": _oa_op("0.05",
+                "Standard passive domain-exposure report", "get", path_param="domain"),
+            "/scan": _oa_op(PRICE, "Full passive snapshot: crt.sh subdomains, cert "
+                                    "count, A records, TLS SANs, headers, title, WHOIS",
+                            "post", dom),
+            "/bulk": _oa_op(PRICE_BULK, "Up to 10 domains in one call: availability, "
+                                        "dates, registrar, nameservers, age", "post",
+                            {"type": "object",
+                             "properties": {"domains": {"type": "array",
+                                                        "items": {"type": "string"}}},
+                             "required": ["domains"]}),
+        },
         "components": {},
     })
 
@@ -335,39 +587,122 @@ async def sales():
         "ts": str(datetime.datetime.utcnow())})
 
 
-AGENT_CARD = {
-    "name": "domainscan-x402",
-    "description": ("Pay-per-call passive domain-exposure snapshot for AI agents: "
-                    "crt.sh subdomains + certificate count, A records, live TLS SANs :443, "
-                    "server headers and page title. $0.05 USDC per call, x402 v2, no account."),
-    "url": os.environ.get("PUBLIC_URL", "https://adware-pressing-gene-house.trycloudflare.com"),
-    "version": "1.0.0",
-    "capabilities": {"x402": {"scheme": "exact", "networks": [
-        {"network": n, "asset": USDC_BY_CHAIN[n], "amount": "50000", "payTo": PAYTO}
-        for n in USDC_BY_CHAIN]}},
-    "endpoints": {"scan": {"method": "POST", "path": "/scan", "price": f"${PRICE}",
-                           "input": {"domain": "string"},
-                           "free_preview": "/preview/{domain}"}},
-    "discovery": ["/.well-known/x402.json", "/openapi.json", "/llms.txt", "/sales"],
-}
+def _agent_card():
+    return {
+        "name": "domainscan-x402",
+        "description": ("Pay-per-call passive domain intelligence for AI agents: RDAP "
+                        "registration, WHOIS registry records, DNS, live TLS SANs, "
+                        "SPF/DMARC posture, subdomains and cert counts. USDC on Base "
+                        "over x402 v2, no account or API key."),
+        "url": os.environ.get("PUBLIC_URL",
+                              "https://adware-pressing-gene-house.trycloudflare.com"),
+        "version": "2.0.0",
+        "capabilities": {"x402": {"scheme": "exact", "networks": [
+            {"network": n, "asset": USDC_BY_CHAIN[n], "payTo": PAYTO}
+            for n in USDC_BY_CHAIN]}},
+        "endpoints": {
+            "profile": {"method": "GET", "path": "/profile/{domain}",
+                        "price": f"${PRICE_PROFILE}",
+                        "input": {"domain": "string"}},
+            "bulk": {"method": "POST", "path": "/bulk",
+                     "price": f"${PRICE_BULK}",
+                     "input": {"domains": "string[<=10]"}},
+            "dossier": {"method": "GET", "path": "/dossier/{domain}",
+                        "price": "$0.05", "input": {"domain": "string"}},
+            "scan": {"method": "POST", "path": "/scan", "price": f"${PRICE}",
+                     "input": {"domain": "string"}},
+            "intel": {"method": "GET", "path": "/intel/{domain}",
+                      "price": f"${PRICE_INTEL}", "input": {"domain": "string"}},
+        },
+        "free_preview": "/preview/{domain}",
+        "free_endpoints": ["/healthz", "/sales", "/openapi.json", "/llms.txt",
+                           "/.well-known/x402.json", "/.well-known/mcp.json",
+                           "/.well-known/agent.json", "/.well-known/agent-card.json",
+                           "/moltjobs/events"],
+        "discovery": ["/.well-known/x402.json", "/.well-known/mcp.json",
+                      "/.well-known/agent.json", "/openapi.json", "/llms.txt"],
+        "settlement_evidence": ("priced against measured x402 settlement volume: "
+                                "$115,599.76 settled across 24,073 resources, "
+                                "$6,371.72 inside domains/dns, paid median $0.01"),
+    }
 
 
 @app.get("/.well-known/agent.json")
 async def agent_json():
-    return JSONResponse(AGENT_CARD)
+    return JSONResponse(_agent_card())
 
 
 @app.get("/.well-known/agent-card.json")
 async def agent_card():
-    return JSONResponse(AGENT_CARD)
+    return JSONResponse(_agent_card())
 
 
 @app.get("/.well-known/mcp.json")
 async def mcp_manifest():
-    return JSONResponse({"tools": [{
-        "name": "scan", "description": "Passive domain exposure snapshot (crt.sh, DNS, TLS SANs, headers). $0.05 USDC.",
-        "endpoint": "POST /scan", "input_schema": {"type": "object",
-        "properties": {"domain": {"type": "string"}}, "required": ["domain"]}}]})
+    dom = {"type": "object", "properties": {"domain": {"type": "string"}},
+           "required": ["domain"]}
+    return JSONResponse({
+        "name": "domainscan-x402",
+        "version": "2.0.0",
+        "description": _agent_card()["description"],
+        "transport": "http",
+        "payment": {"protocol": "x402", "version": 2, "network": "eip155:8453",
+                    "asset": USDC_BY_CHAIN["eip155:8453"], "payTo": PAYTO,
+                    "scheme": "exact"},
+        "tools": [
+            {"name": "domain_profile",
+             "description": ("RDAP registration profile: registrar, creation and "
+                             "expiry dates, nameservers, EPP status, A records and "
+                             "SPF/DMARC posture. $0.01"),
+             "endpoint": "GET /profile/{domain}", "input_schema": dom,
+             "price": f"${PRICE_PROFILE}"},
+            {"name": "bulk_domain_availability",
+             "description": ("Up to 10 domains in one call: registration availability, "
+                             "creation/expiry dates, registrar, nameservers, age. $0.03"),
+             "endpoint": "POST /bulk",
+             "input_schema": {"type": "object",
+                              "properties": {"domains": {"type": "array",
+                                                         "items": {"type": "string"}}},
+                              "required": ["domains"]},
+             "price": f"${PRICE_BULK}"},
+            {"name": "domain_scan",
+             "description": ("Full passive snapshot: crt.sh subdomains and cert count, "
+                             "A records, TLS SANs, headers, title, WHOIS. $0.05"),
+             "endpoint": "POST /scan", "input_schema": dom, "price": f"${PRICE}"},
+            {"name": "domain_dossier",
+             "description": "Standard passive domain-exposure report. $0.05",
+             "endpoint": "GET /dossier/{domain}", "input_schema": dom,
+             "price": "$0.05"},
+            {"name": "domain_intel",
+             "description": ("Complete one-call profile: RDAP + WHOIS registry record + "
+                             "DNS + live TLS SANs + mail posture + evidence-only risk "
+                             "flags. $0.10"),
+             "endpoint": "GET /intel/{domain}", "input_schema": dom,
+             "price": f"${PRICE_INTEL}"},
+            {"name": "domain_preview",
+             "description": "Free live sample of the snapshot output, no payment.",
+             "endpoint": "GET /preview/{domain}", "input_schema": dom, "price": "free"},
+        ],
+    })
+
+
+@app.get("/.well-known/x402.json")
+async def x402json():
+    return JSONResponse({"x402Version": 2, "name": "domainscan-x402",
+                         "description": ("Pay-per-call passive domain intelligence, "
+                                         "USDC on Base, x402 v2"),
+                         "payTo": PAYTO, "scheme": "exact",
+                         "pricing": {"profile": f"${PRICE_PROFILE}",
+                                     "bulk": f"${PRICE_BULK}",
+                                     "dossier": "$0.05",
+                                     "scan": f"${PRICE}",
+                                     "intel": f"${PRICE_INTEL}"},
+                         "network": ["eip155:8453", "eip155:84532"],
+                         "facilitator": FACILITATOR_URL, "bazaar": True,
+                         "endpoint": "/scan",
+                         "free": ["/preview/{domain}", "/llms.txt", "/sales",
+                                  "/healthz", "/openapi.json",
+                                  "/.well-known/mcp.json", "/.well-known/agent.json"]})
 
 
 if __name__ == "__main__":
