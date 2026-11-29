@@ -659,11 +659,18 @@ async def openapi():
 @app.get("/.well-known/x402.json")
 async def x402json():
     return JSONResponse({"x402Version": 2, "name": "domainscan-x402",
-                         "description": "Passive domain exposure snapshot, $0.05 USDC on Base",
-                         "payTo": PAYTO, "price": f"${PRICE}", "scheme": "exact",
+                         "description": "Pay-per-call passive intelligence for AI agents: domain exposure + SEC EDGAR insider activity, USDC on Base, x402 v2",
+                         "payTo": PAYTO, "scheme": "exact",
+                         "pricing": {"profile": f"${PRICE_PROFILE}",
+                                     "bulk": f"${PRICE_BULK}",
+                                     "dossier": "$0.05",
+                                     "scan": f"${PRICE}",
+                                     "intel": f"${PRICE_INTEL}",
+                                     "edgar": f"${PRICE_EDGAR}"},
                          "network": ["eip155:8453", "eip155:84532"],
                          "facilitator": FACILITATOR_URL, "bazaar": True,
-                         "endpoint": "/scan", "free": ["/preview/{domain}", "/llms.txt", "/sales", "/healthz"]})
+                         "endpoint": "/scan",
+                         "free": ["/preview/{domain}", "/llms.txt", "/sales", "/healthz"]})
 
 
 def _usdc_balance(payto):
