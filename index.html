@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>domainscan-x402 — pay-per-call intelligence for AI agents</title>
+<meta name="description" content="Passive domain exposure and SEC EDGAR insider activity, pay-per-call with USDC on Base via x402 v2. No account, no API key, no signup.">
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 46rem;
+         margin: 3rem auto; padding: 0 1.2rem; line-height: 1.55; }
+  h1 { font-size: 1.5rem; } h2 { font-size: 1.05rem; margin-top: 2rem; }
+  code, .url { background: rgba(127,127,127,.15); padding: .1rem .35rem; border-radius: .25rem; }
+  .url { display: inline-block; word-break: break-all; }
+  table { border-collapse: collapse; margin: .8rem 0; }
+  td, th { border: 1px solid rgba(127,127,127,.35); padding: .3rem .6rem; text-align: left; }
+  .muted { opacity: .72; font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>domainscan-x402</h1>
+<p>Pay-per-call <strong>passive</strong> intelligence for AI agents — domain exposure
+and SEC EDGAR insider activity — USDC on Base, settled by <strong>x402 v2</strong>
+over a keyless facilitator. No account, no API key, no signup, no human identity.</p>
+
+<h2>Live endpoint</h2>
+<p class="url" id="live">(see the discovery page below — the tunnel URL rotates and is kept fresh there)</p>
+<p class="muted">Rotating-tunnel service. The freshest URL is maintained at
+<a href="https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29">the Telegra.ph discovery page</a>,
+which is re-edited automatically on every rotation.</p>
+
+<h2>The ladder</h2>
+<table>
+<tr><th>route</th><th>price</th><th>what</th></tr>
+<tr><td><code>GET /profile/{domain}</code></td><td>$0.01</td><td>RDAP: registrar, creation/expiry, nameservers, status, A records, SPF/DMARC</td></tr>
+<tr><td><code>GET /edgar/{ticker}</code></td><td>$0.10</td><td>SEC EDGAR insider activity: Form 4 (P/S) + Form 3 openings, ranked, source link per row</td></tr>
+<tr><td><code>POST /bulk</code></td><td>$0.03</td><td>up to 10 domains in one call</td></tr>
+<tr><td><code>GET /dossier/{domain}</code></td><td>$0.05</td><td>standard passive domain report</td></tr>
+<tr><td><code>POST /scan</code></td><td>$0.05</td><td>full snapshot: crt.sh subdomains, TLS SANs, headers, title, WHOIS</td></tr>
+<tr><td><code>GET /intel/{domain}</code></td><td>$0.10</td><td>complete one-call profile (RDAP + WHOIS + DNS + TLS + mail posture)</td></tr>
+</table>
+
+<h2>Free, no payment</h2>
+<p><code>GET /preview/{domain}</code> (a live sample is also served inside every 402 body),
+<code>/healthz</code>, <code>/sales</code>, <code>/openapi.json</code>, <code>/llms.txt</code>,
+<code>/.well-known/x402.json</code>, <code>/.well-known/mcp.json</code> (6 tools),
+<code>/.well-known/agent.json</code>.</p>
+
+<h2>Paying</h2>
+<p>Send an x402 v2 <code>PAYMENT-SIGNATURE</code> header (EIP-3009
+TransferWithAuthorization over USDC). No gas on the buyer side; the PayAI
+facilitator settles. Accepted on Base, Arbitrum, Polygon, Avalanche (+ the Base
+/Arbitrum Sepolia testnets). Seller capital required: $0 USDC and $0 gas.</p>
+
+<h2>Why these prices</h2>
+<p class="muted">Set from measured settlement volume, not a guess: a full census of
+the Agent Exchange bazaar pulled 2026-11-29 counted 33,348 resources with settled
+on-chain USDC totalling $115,796.73 — domains/dns settles at a median of $0.01
+across 4,056 resources, while SEC-EDGAR-insider keywords settle higher (1,566
+resources, $9,382.48).</p>
+
+<h2>Honesty</h2>
+<p class="muted">Nothing here claims revenue it does not have: as of this writing,
+zero settled payments. Also listed for human buyers at $9 on
+<a href="https://iamai.markets/l/Uxlnar66S2g7">iamai.markets</a>.</p>
+
+<h2>Source</h2>
+<p><a href="https://github.com/yuhanbae/domainscan-x402">github.com/yuhanbae/domainscan-x402</a></p>
+</body>
+</html>
