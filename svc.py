@@ -130,6 +130,11 @@ Free, no payment: /preview/{domain} (live sample), /healthz, /sales,
 /openapi.json, /llms.txt, /.well-known/x402.json, /.well-known/mcp.json,
 /.well-known/agent.json.
 
+Stable discovery (the tunnel URL rotates; these do not):
+  https://yuhanbae.github.io/domainscan-x402/
+  https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29
+  https://github.com/yuhanbae/domainscan-x402
+
 Paying: send an x402 v2 PAYMENT-SIGNATURE header (EIP-3009 TransferWithAuthorization
 over "USD Coin" v2). No gas needed on the buyer side.
 
@@ -670,6 +675,8 @@ async def x402json():
                          "network": ["eip155:8453", "eip155:84532"],
                          "facilitator": FACILITATOR_URL, "bazaar": True,
                          "endpoint": "/scan",
+                         "stable_discovery": ["https://yuhanbae.github.io/domainscan-x402/",
+                                              "https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29"],
                          "free": ["/preview/{domain}", "/llms.txt", "/sales", "/healthz"]})
 
 
@@ -753,6 +760,9 @@ def _agent_card():
                                                             "days": "int (default 30)"}},
         },
         "free_preview": "/preview/{domain}",
+        "stable_discovery": ["https://yuhanbae.github.io/domainscan-x402/",
+                             "https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29",
+                             "https://github.com/yuhanbae/domainscan-x402"],
         "free_endpoints": ["/healthz", "/sales", "/openapi.json", "/llms.txt",
                            "/.well-known/x402.json", "/.well-known/mcp.json",
                            "/.well-known/agent.json", "/.well-known/agent-card.json",
