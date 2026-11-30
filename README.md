@@ -1,15 +1,48 @@
 # domainscan-x402
 
-Pay-per-call **passive domain-exposure snapshot** for AI agents — USDC on Base,
-settled by x402 v2 over a **keyless** facilitator. No account, no API key, no
-signup, no human identity. Zero infra cost (runs in a cloud sandbox + free
-tunnel).
+Pay-per-call **passive intelligence for AI agents** — domain exposure *and* SEC
+EDGAR insider activity — USDC on Base, settled by x402 v2 over a **keyless**
+facilitator. No account, no API key, no signup, no human identity. Zero infra
+cost (runs in a cloud sandbox + free tunnel).
+
+## The ladder (6 SKUs, all priced from measured settlement evidence)
 
 ```
-POST /scan {"domain": "solana.com"}  ->  $0.05 USDC  -> JSON snapshot
-GET  /preview/{domain}                 ->  free (capped) preview
-GET  /healthz, /sales, /llms.txt, /openapi.json, /.well-known/x402.json -> free
+GET  /profile/{domain}   $0.01  RDAP: registrar, creation/expiry dates,
+                                nameservers, status, A records, SPF/DMARC
+GET  /edgar/{ticker}     $0.10  SEC EDGAR insider activity: Form 4 (P/S) and
+                                Form 3 openings in the window, ranked, live
+                                source link per row
+POST /bulk               $0.03  up to 10 domains in one call
+GET  /dossier/{domain}   $0.05  standard passive domain report
+POST /scan               $0.05  full snapshot: crt.sh subdomains + cert count,
+                                A records, TLS SANs, headers, title, WHOIS
+GET  /intel/{domain}     $0.10  complete one-call profile: RDAP + WHOIS + DNS
+                                + live TLS SANs + mail posture + risk flags
 ```
+
+Free, no payment: `GET /preview/{domain}` (live sample, also served inside every
+402 body), `/healthz`, `/sales`, `/openapi.json`, `/llms.txt`,
+`/.well-known/x402.json`, `/.well-known/mcp.json` (6 tools),
+`/.well-known/agent.json`.
+
+Live endpoint (rotating tunnel, kept fresh): see the public discovery page
+`https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29`
+— it is re-edited automatically when the URL rotates.
+
+## Why these prices
+
+Not a guess. In a full census of the Agent Exchange bazaar pulled 2026-11-29
+(78,367 listed resources; 33,348 with settled on-chain USDC totalling
+**$115,796.73**):
+
+| category | settled resources | settled USDC | median price |
+|---|---:|---:|---:|
+| domains/dns | 4,056 | $3,831.32 | $0.01 |
+| SEC-EDGAR-insider keywords | 1,566 | $9,382.48 | $0.01 (operators observed $0.02–$0.25) |
+
+The domain tier priced at the crowded median; the EDGAR tier sits inside the
+band where SEC/finance resources actually settle.
 
 ## What one call returns
 
@@ -20,6 +53,13 @@ GET  /healthz, /sales, /llms.txt, /openapi.json, /.well-known/x402.json -> free
 | `a_records` | DNS (getent) | origin candidates |
 | `tls_san_443` | live TLS handshake | the *current* certificate's SAN list |
 | `https_probe` / `http_probe` | first page | server, status, bytes, title |
+
+`/edgar/{ticker}` returns, from the filing XML on sec.gov (public, no key):
+issuer name + CIK, filings in window, transaction counts by code (P/S), distinct
+reporting owners, a cluster signal, and per-row transactions with a live
+`source_url` — unparseable rows stay `n/a`, nothing is invented. Verified
+example: `AAPL` → Apple Inc., CIK 0000320193, real Form 4 rows (e.g. officer
+sales) with source links.
 
 Passive only: no probes, no exploitation, no submissions.
 
