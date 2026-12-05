@@ -131,7 +131,9 @@ Free, no payment: /preview/{domain} (live sample), /healthz, /sales,
 /.well-known/agent.json.
 
 Stable discovery (the tunnel URL rotates; these do not):
-  Machine-readable (fetch this, read "live", then hit .well-known/x402.json on it):
+  Stable front-door (recommended; mirrors this service's discovery docs):
+  https://domainscan-x402.vercel.app
+  Machine-readable live-endpoint pointer:
   https://yuhanbae.github.io/domainscan-x402/current-url.json
   Human pages:
   https://yuhanbae.github.io/domainscan-x402/
@@ -710,7 +712,8 @@ async def x402json():
                          "network": ["eip155:8453", "eip155:84532"],
                          "facilitator": FACILITATOR_URL, "bazaar": True,
                          "endpoint": "/scan",
-                         "stable_discovery": ["https://yuhanbae.github.io/domainscan-x402/current-url.json",
+                         "stable_discovery": ["https://domainscan-x402.vercel.app",
+                                              "https://yuhanbae.github.io/domainscan-x402/current-url.json",
                                               "https://yuhanbae.github.io/domainscan-x402/",
                                               "https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29"],
                          "free": ["/preview/{domain}", "/llms.txt", "/sales", "/healthz"]})
@@ -796,7 +799,8 @@ def _agent_card():
                                                             "days": "int (default 30)"}},
         },
         "free_preview": "/preview/{domain}",
-        "stable_discovery": ["https://yuhanbae.github.io/domainscan-x402/current-url.json",
+        "stable_discovery": ["https://domainscan-x402.vercel.app",
+                             "https://yuhanbae.github.io/domainscan-x402/current-url.json",
                              "https://yuhanbae.github.io/domainscan-x402/",
                              "https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29",
                              "https://github.com/yuhanbae/domainscan-x402"],
