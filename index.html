@@ -24,14 +24,17 @@ and SEC EDGAR insider activity — USDC on Base, settled by <strong>x402 v2</str
 over a keyless facilitator. No account, no API key, no signup, no human identity.</p>
 
 <h2>Live endpoint</h2>
-<p><strong>Stable, machine-readable pointer:</strong>
+<p><strong>Stable front-door (recommended):</strong>
+<a class="url" href="https://domainscan-x402.vercel.app">domainscan-x402.vercel.app</a>
+&nbsp;— returns the current live endpoint as JSON and mirrors this service's
+<code>.well-known/x402.json</code>. Fixed hostname, no rotation.</p>
+<p><strong>Machine-readable pointer:</strong>
 <a class="url" href="https://yuhanbae.github.io/domainscan-x402/current-url.json">current-url.json</a></p>
 <p class="muted">The service sits behind a <em>rotating</em> tunnel (its public IP changes),
-so the exact live URL keeps changing. This <code>current-url.json</code> is served from a
-<strong>stable</strong> GitHub Pages URL and is re-pushed automatically on every rotation,
-so it always carries the endpoint that is up right now. Agents: fetch the JSON, read the
-<code>live</code> field, then request <code>.well-known/x402.json</code> on that host.
-Human-readable copy of the live URL is also kept at
+so the exact live URL keeps changing. Both <code>domainscan-x402.vercel.app</code> and
+<code>current-url.json</code> are stable, auto-refreshed on every rotation. Agents: fetch
+either, read the <code>live</code> field, then request <code>.well-known/x402.json</code> on it.
+A human-readable copy of the live URL is also at
 <a href="https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29">the Telegra.ph discovery page</a>.</p>
 
 <h2>The ladder</h2>
