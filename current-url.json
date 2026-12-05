@@ -1,0 +1,34 @@
+{
+  "service": "domainscan-x402",
+  "description": "Stable, machine-readable pointer to the CURRENT live x402 endpoint. The live endpoint sits behind a rotating tunnel (its public IP rotates), so this file \u2014 served from a stable GitHub Pages URL \u2014 is the reliable way for an agent or crawler to find the endpoint that is up right now. Fetch this URL, read `live`, then request `.well-known/x402.json` on that host.",
+  "stable_url": "https://yuhanbae.github.io/domainscan-x402/current-url.json",
+  "live": "https://zfaoqq-ip-146-0-234-162.tunnelmole.net",
+  "live_verified": true,
+  "verified_at": "2026-12-05T11:17:09+00:00Z",
+  "health_code": 200,
+  "well_known": {
+    "x402": "/.well-known/x402.json",
+    "mcp": "/.well-known/mcp.json",
+    "agent": "/.well-known/agent.json",
+    "openapi": "/openapi.json",
+    "llms": "/llms.txt"
+  },
+  "price_ladder_usd": {
+    "GET /profile/{domain}": 0.01,
+    "POST /bulk": 0.03,
+    "GET /dossier/{domain}": 0.05,
+    "POST /scan": 0.05,
+    "GET /edgar/{ticker}": 0.1,
+    "GET /intel/{domain}": 0.1
+  },
+  "networks": [
+    "eip155:8453",
+    "eip155:42161",
+    "eip155:137",
+    "eip155:43114",
+    "eip155:84532",
+    "eip155:421614"
+  ],
+  "asset": "USDC (USD Coin)",
+  "updated_utc": "2026-12-05T11:17:09+00:00Z"
+}

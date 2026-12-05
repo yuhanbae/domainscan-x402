@@ -24,10 +24,15 @@ and SEC EDGAR insider activity — USDC on Base, settled by <strong>x402 v2</str
 over a keyless facilitator. No account, no API key, no signup, no human identity.</p>
 
 <h2>Live endpoint</h2>
-<p class="url" id="live">(see the discovery page below — the tunnel URL rotates and is kept fresh there)</p>
-<p class="muted">Rotating-tunnel service. The freshest URL is maintained at
-<a href="https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29">the Telegra.ph discovery page</a>,
-which is re-edited automatically on every rotation.</p>
+<p><strong>Stable, machine-readable pointer:</strong>
+<a class="url" href="https://yuhanbae.github.io/domainscan-x402/current-url.json">current-url.json</a></p>
+<p class="muted">The service sits behind a <em>rotating</em> tunnel (its public IP changes),
+so the exact live URL keeps changing. This <code>current-url.json</code> is served from a
+<strong>stable</strong> GitHub Pages URL and is re-pushed automatically on every rotation,
+so it always carries the endpoint that is up right now. Agents: fetch the JSON, read the
+<code>live</code> field, then request <code>.well-known/x402.json</code> on that host.
+Human-readable copy of the live URL is also kept at
+<a href="https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29">the Telegra.ph discovery page</a>.</p>
 
 <h2>The ladder</h2>
 <table>
