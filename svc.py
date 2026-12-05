@@ -8,7 +8,7 @@ x402 v2 scheme "exact", facilitator PayAI (keyless, supports Base mainnet).
 Every 402 response carries the Bazaar discovery extension + a live free preview
 so an evaluating agent can judge output quality before paying.
 """
-import os, re, json, ssl, socket, datetime, subprocess, urllib.request, urllib.parse, base64
+import os, re, json, ssl, socket, time, threading, datetime, subprocess, urllib.request, urllib.parse, base64
 
 # WHOIS is pure-stdlib (socket:43) because this service runs on an
 # unprivileged host where `apt-get install whois` fails and dig/nslookup do
@@ -131,6 +131,9 @@ Free, no payment: /preview/{domain} (live sample), /healthz, /sales,
 /.well-known/agent.json.
 
 Stable discovery (the tunnel URL rotates; these do not):
+  Machine-readable (fetch this, read "live", then hit .well-known/x402.json on it):
+  https://yuhanbae.github.io/domainscan-x402/current-url.json
+  Human pages:
   https://yuhanbae.github.io/domainscan-x402/
   https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29
   https://github.com/yuhanbae/domainscan-x402
@@ -336,10 +339,28 @@ async def x402_middleware(request, call_next):
     return resp
 
 
+_HTTP_CACHE = {}   # url -> (epoch, status, body); crt.sh is slow and flaky
+_HTTP_LOCK = threading.Lock()
+
+
 def http_get(url, timeout=12):
     req = urllib.request.Request(url, headers={"User-Agent": "domainscan-x402/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.status, r.read(400_000).decode("utf-8", "replace")
+
+
+def http_get_cached(url, timeout=20, ttl=900):
+    """Same as http_get but a successful body is reused for ttl seconds and
+    concurrent misses for the same URL share one upstream call."""
+    now = time.time()
+    with _HTTP_LOCK:
+        hit = _HTTP_CACHE.get(url)
+        if hit and now - hit[0] < ttl:
+            return hit[1], hit[2]
+    st, body = http_get(url, timeout)
+    with _HTTP_LOCK:
+        _HTTP_CACHE[url] = (now, st, body)
+    return st, body
 
 
 def scan(domain, preview_only=False):
@@ -356,8 +377,22 @@ def scan(domain, preview_only=False):
     except Exception:
         res["a_records"] = []
     try:
-        _, body = http_get(f"https://crt.sh/?d={urllib.parse.quote(domain)}&output=json", 18)
-        rows = json.loads(body)
+        # crt.sh is flaky (intermittent 502/404): try both query forms, 3 attempts.
+        rows, body = None, None
+        for attempt in range(3):
+            for form in ("q", "d"):
+                try:
+                    _, body = http_get_cached(
+                        f"https://crt.sh/?{form}={urllib.parse.quote(domain)}&output=json")
+                    rows = json.loads(body)
+                    break
+                except Exception:
+                    continue
+            if rows is not None:
+                break
+            time.sleep(2)
+        if rows is None:
+            raise RuntimeError("crt.sh unavailable after 3 attempts")
         names, seen = set(), set()
         for r in rows:
             for n in r.get("name_value", "").split("\n"):
@@ -675,7 +710,8 @@ async def x402json():
                          "network": ["eip155:8453", "eip155:84532"],
                          "facilitator": FACILITATOR_URL, "bazaar": True,
                          "endpoint": "/scan",
-                         "stable_discovery": ["https://yuhanbae.github.io/domainscan-x402/",
+                         "stable_discovery": ["https://yuhanbae.github.io/domainscan-x402/current-url.json",
+                                              "https://yuhanbae.github.io/domainscan-x402/",
                                               "https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29"],
                          "free": ["/preview/{domain}", "/llms.txt", "/sales", "/healthz"]})
 
@@ -760,7 +796,8 @@ def _agent_card():
                                                             "days": "int (default 30)"}},
         },
         "free_preview": "/preview/{domain}",
-        "stable_discovery": ["https://yuhanbae.github.io/domainscan-x402/",
+        "stable_discovery": ["https://yuhanbae.github.io/domainscan-x402/current-url.json",
+                             "https://yuhanbae.github.io/domainscan-x402/",
                              "https://telegra.ph/Domain-intelligence--SEC-insider-data-pay-per-call-for-AI-agents-USDCx402-11-29",
                              "https://github.com/yuhanbae/domainscan-x402"],
         "free_endpoints": ["/healthz", "/sales", "/openapi.json", "/llms.txt",
