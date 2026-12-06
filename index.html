@@ -46,8 +46,8 @@ A human-readable copy of the live URL is also at
 <tr><td><code>GET /dossier/{domain}</code></td><td>$0.05</td><td>standard passive domain report</td></tr>
 <tr><td><code>POST /scan</code></td><td>$0.05</td><td>full snapshot: crt.sh subdomains, TLS SANs, headers, title, WHOIS</td></tr>
 <tr><td><code>GET /intel/{domain}</code></td><td>$0.10</td><td>complete one-call profile (RDAP + WHOIS + DNS + TLS + mail posture)</td></tr>
-<tr><td><code>GET /georeview/{lat}/{lon}</code></td><td>$0.05</td><td>geolocation review: nearest place (Nominatim) + DEM elevation + local terrain relief (SRTM) + site flags</td></tr>
-<tr><td><code>GET /georeview/{lat}/{lon}/full</code></td><td>$0.10</td><td>full geolocation review: + 30-day climate window + satellite-imagery availability</td></tr>
+<tr><td><code>GET /georeview/{lat}/{lon}</code></td><td>$0.01</td><td>geolocation review: nearest place (Nominatim) + DEM elevation + local terrain relief (SRTM) + site flags</td></tr>
+<tr><td><code>GET /georeview/{lat}/{lon}/full</code></td><td>$0.05</td><td>full geolocation review: + 30-day climate window + satellite-imagery availability</td></tr>
 </table>
 <p class="muted">Two product lines, one pay-per-call endpoint: <b>domain intelligence</b>
 (RDAP/WHOIS/DNS/TLS/EDGAR) and <b>geolocation review</b> (keyless public geodata).

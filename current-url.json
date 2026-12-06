@@ -4,7 +4,7 @@
   "stable_url": "https://yuhanbae.github.io/domainscan-x402/current-url.json",
   "live": "https://srtzfz-ip-146-0-234-162.tunnelmole.net",
   "live_verified": true,
-  "verified_at": "2026-12-06T10:10:21Z",
+  "verified_at": "2026-12-06T10:11:08Z",
   "health_code": 200,
   "well_known": {
     "x402": "/.well-known/x402.json",
@@ -20,8 +20,8 @@
     "POST /scan": 0.05,
     "GET /edgar/{ticker}": 0.1,
     "GET /intel/{domain}": 0.1,
-    "GET /georeview/{lat}/{lon}": 0.05,
-    "GET /georeview/{lat}/{lon}/full": 0.1
+    "GET /georeview/{lat}/{lon}": 0.01,
+    "GET /georeview/{lat}/{lon}/full": 0.05
   },
   "networks": [
     "eip155:8453",
@@ -32,7 +32,7 @@
     "eip155:421614"
   ],
   "asset": "USDC (USD Coin)",
-  "updated_utc": "2026-12-06T10:10:21Z",
+  "updated_utc": "2026-12-06T10:11:08Z",
   "stable_vercel": "https://domainscan-x402.vercel.app",
   "product_lines": {
     "domain_intelligence": "RDAP/WHOIS/DNS/TLS/EDGAR",

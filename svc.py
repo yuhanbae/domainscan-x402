@@ -69,8 +69,8 @@ PRICE_PROFILE = os.environ.get("PRICE_PROFILE_USD", "0.01")   # RDAP + DNS
 PRICE_BULK = os.environ.get("PRICE_BULK_USD", "0.03")         # up to 10 domains
 PRICE_INTEL = os.environ.get("PRICE_INTEL_USD", "0.10")       # full one-call profile
 PRICE_EDGAR = os.environ.get("PRICE_EDGAR_USD", "0.10")       # SEC EDGAR insider activity
-PRICE_GEO = os.environ.get("PRICE_GEO_USD", "0.05")           # georeview basic
-PRICE_GEO_FULL = os.environ.get("PRICE_GEO_FULL_USD", "0.10") # georeview full
+PRICE_GEO = os.environ.get("PRICE_GEO_USD", "0.01")           # georeview basic
+PRICE_GEO_FULL = os.environ.get("PRICE_GEO_FULL_USD", "0.05") # georeview full
 FACILITATOR_URL = os.environ.get("FACILITATOR", "https://facilitator.payai.network")
 PORT = int(os.environ.get("PORT", "8000"))
 BASESCAN = os.environ.get("BASESCAN", "https://api.basescan.org/api")
@@ -131,10 +131,10 @@ Pricing ladder:
   GET  /edgar/{ticker}     $0.10  SEC EDGAR insider activity for one ticker: Form 4
                                   transactions (P/S) and Form 3 openings in the
                                   window, ranked, live source link per row
-  GET  /georeview/{lat}/{lon}   $0.05  geolocation review: nearest place
+  GET  /georeview/{lat}/{lon}   $0.01  geolocation review: nearest place
                                   (Nominatim) + DEM elevation + local terrain
                                   relief (SRTM) + evidence-only site flags
-  GET  /georeview/{lat}/{lon}/full   $0.10  full review: + 30-day climate
+  GET  /georeview/{lat}/{lon}/full   $0.05  full review: + 30-day climate
                                   window + satellite-imagery availability
 
 Free, no payment: /preview/{domain} (live sample), /healthz, /sales,
@@ -329,13 +329,13 @@ routes = {
     },
     "GET /georeview/:lat/:lon": {
         "accepts": _acc(PRICE_GEO),
-        "description": ("Deterministic geolocation review: nearest place (Nominatim), DEM elevation and local terrain relief (Open-Meteo/SRTM), evidence-only site flags. $0.05 USDC."),
+        "description": ("Deterministic geolocation review: nearest place (Nominatim), DEM elevation and local terrain relief (Open-Meteo/SRTM), evidence-only site flags. $0.01 USDC."),
         "extensions": bazaar_geo,
         "unpaid_response_body": _geo_preview,
     },
     "GET /georeview/:lat/:lon/full": {
         "accepts": _acc(PRICE_GEO_FULL),
-        "description": ("Full geolocation review: place + terrain + a 30-day climate window + satellite-imagery availability. $0.10 USDC."),
+        "description": ("Full geolocation review: place + terrain + a 30-day climate window + satellite-imagery availability. $0.05 USDC."),
         "extensions": bazaar_geo,
         "unpaid_response_body": _geo_preview,
     },
@@ -972,7 +972,7 @@ async def mcp_manifest():
                               "required": ["ticker"]},
              "price": f"${PRICE_EDGAR}"},
             {"name": "georeview",
-             "description": ("Deterministic geolocation review: nearest place (Nominatim), DEM elevation and local terrain relief (SRTM), evidence-only site flags. $0.05"),
+             "description": ("Deterministic geolocation review: nearest place (Nominatim), DEM elevation and local terrain relief (SRTM), evidence-only site flags. $0.01"),
              "endpoint": "GET /georeview/{lat}/{lon}",
              "input_schema": {"type": "object",
                               "properties": {"lat": {"type": "number", "example": 51.5074},
@@ -980,7 +980,7 @@ async def mcp_manifest():
                               "required": ["lat", "lon"]},
              "price": f"${PRICE_GEO}"},
             {"name": "georeview_full",
-             "description": ("Full geolocation review: place + terrain + 30-day climate window + satellite-imagery availability. $0.10"),
+             "description": ("Full geolocation review: place + terrain + 30-day climate window + satellite-imagery availability. $0.05"),
              "endpoint": "GET /georeview/{lat}/{lon}/full",
              "input_schema": {"type": "object",
                               "properties": {"lat": {"type": "number", "example": 51.5074},
