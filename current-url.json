@@ -19,7 +19,9 @@
     "GET /dossier/{domain}": 0.05,
     "POST /scan": 0.05,
     "GET /edgar/{ticker}": 0.1,
-    "GET /intel/{domain}": 0.1
+    "GET /intel/{domain}": 0.1,
+    "GET /georeview/{lat}/{lon}": 0.05,
+    "GET /georeview/{lat}/{lon}/full": 0.1
   },
   "networks": [
     "eip155:8453",
@@ -31,5 +33,9 @@
   ],
   "asset": "USDC (USD Coin)",
   "updated_utc": "2026-12-05T18:59:54Z",
-  "stable_vercel": "https://domainscan-x402.vercel.app"
+  "stable_vercel": "https://domainscan-x402.vercel.app",
+  "product_lines": {
+    "domain_intelligence": "RDAP/WHOIS/DNS/TLS/EDGAR",
+    "geolocation_review": "place + terrain + climate + imagery (keyless public APIs)"
+  }
 }
