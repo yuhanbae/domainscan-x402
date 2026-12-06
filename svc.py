@@ -46,6 +46,10 @@ def _edgar_module():
     except Exception:  # noqa: BLE001
         _edgar = None
     return _edgar
+try:
+    import georeview as _geo
+except Exception:  # noqa: BLE001
+    _geo = None
 from dataclasses import dataclass
 
 from fastapi import FastAPI
@@ -65,6 +69,8 @@ PRICE_PROFILE = os.environ.get("PRICE_PROFILE_USD", "0.01")   # RDAP + DNS
 PRICE_BULK = os.environ.get("PRICE_BULK_USD", "0.03")         # up to 10 domains
 PRICE_INTEL = os.environ.get("PRICE_INTEL_USD", "0.10")       # full one-call profile
 PRICE_EDGAR = os.environ.get("PRICE_EDGAR_USD", "0.10")       # SEC EDGAR insider activity
+PRICE_GEO = os.environ.get("PRICE_GEO_USD", "0.05")           # georeview basic
+PRICE_GEO_FULL = os.environ.get("PRICE_GEO_FULL_USD", "0.10") # georeview full
 FACILITATOR_URL = os.environ.get("FACILITATOR", "https://facilitator.payai.network")
 PORT = int(os.environ.get("PORT", "8000"))
 BASESCAN = os.environ.get("BASESCAN", "https://api.basescan.org/api")
@@ -125,6 +131,11 @@ Pricing ladder:
   GET  /edgar/{ticker}     $0.10  SEC EDGAR insider activity for one ticker: Form 4
                                   transactions (P/S) and Form 3 openings in the
                                   window, ranked, live source link per row
+  GET  /georeview/{lat}/{lon}   $0.05  geolocation review: nearest place
+                                  (Nominatim) + DEM elevation + local terrain
+                                  relief (SRTM) + evidence-only site flags
+  GET  /georeview/{lat}/{lon}/full   $0.10  full review: + 30-day climate
+                                  window + satellite-imagery availability
 
 Free, no payment: /preview/{domain} (live sample), /healthz, /sales,
 /openapi.json, /llms.txt, /.well-known/x402.json, /.well-known/mcp.json,
@@ -248,6 +259,29 @@ bazaar_edgar = declare_discovery_extension(
                                                   "example": "AAPL"}},
                         "required": ["ticker"]})
 
+bazaar_geo = declare_discovery_extension(
+    path_params_schema={"type": "object",
+                        "properties": {"lat": {"type": "number", "example": 51.5074},
+                                       "lon": {"type": "number", "example": -0.1278}},
+                        "required": ["lat", "lon"]})
+
+
+def _geo_preview(ctx):
+    parts = (ctx.decoded_path or ctx.path or "").split("/")
+    full = "full" in parts
+    lat = parts[2] if len(parts) > 2 else ""
+    lon = parts[3] if len(parts) > 3 else ""
+    fields = ["place (nominatim)", "terrain/elevation (SRTM)", "terrain_flags"]
+    if full:
+        fields += ["climate_30d (open-meteo archive)", "imagery_availability (best-effort)"]
+    return HTTPResponseBody("application/json", {
+        "note": "unpaid preview - full georeview on payment",
+        "input": {"lat": lat or "51.5074", "lon": lon or "-0.1278",
+                  "tier": "full" if full else "basic"},
+        "returns": fields,
+        "price_usd": PRICE_GEO_FULL if full else PRICE_GEO,
+        "how_to_pay": "send x402 v2 PAYMENT-SIGNATURE header (or X-PAYMENT v1)"})
+
 routes = {
     "GET /profile/:domain": {
         "accepts": _acc(PRICE_PROFILE),
@@ -293,6 +327,18 @@ routes = {
         "extensions": bazaar_edgar,
         "unpaid_response_body": _preview_edgar,
     },
+    "GET /georeview/:lat/:lon": {
+        "accepts": _acc(PRICE_GEO),
+        "description": ("Deterministic geolocation review: nearest place (Nominatim), DEM elevation and local terrain relief (Open-Meteo/SRTM), evidence-only site flags. $0.05 USDC."),
+        "extensions": bazaar_geo,
+        "unpaid_response_body": _geo_preview,
+    },
+    "GET /georeview/:lat/:lon/full": {
+        "accepts": _acc(PRICE_GEO_FULL),
+        "description": ("Full geolocation review: place + terrain + a 30-day climate window + satellite-imagery availability. $0.10 USDC."),
+        "extensions": bazaar_geo,
+        "unpaid_response_body": _geo_preview,
+    },
 }
 
 app = FastAPI(title="domainscan-x402")
@@ -318,7 +364,8 @@ async def x402_middleware(request, call_next):
                 request.url.path.startswith("/profile") or
                 request.url.path.startswith("/intel") or
                 request.url.path.startswith("/bulk") or
-                request.url.path.startswith("/edgar")):
+                request.url.path.startswith("/edgar") or
+                request.url.path.startswith("/georeview")):
             with open(SALES_LOG, "a") as f:
                 f.write(json.dumps({"ts": str(datetime.datetime.now(datetime.timezone.utc)),
                                     "domain": (request.url.path.rsplit("/", 1)[-1]
@@ -545,6 +592,20 @@ ART_PATH = os.environ.get("ART_PATH",
                            os.path.expanduser("~/x402svc/domainscan-1200x630.png"))
 
 
+@app.get("/georeview/{lat}/{lon}/full")
+async def georeview_full_route(lat: str, lon: str):
+    if _geo is None:
+        return JSONResponse({"error": "georeview module unavailable"})
+    return JSONResponse(_geo.review(lat, lon, full=True))
+
+
+@app.get("/georeview/{lat}/{lon}")
+async def georeview_route(lat: str, lon: str):
+    if _geo is None:
+        return JSONResponse({"error": "georeview module unavailable"})
+    return JSONResponse(_geo.review(lat, lon))
+
+
 @app.get("/art.png")
 async def art():
     """Listing banner for marketplace submissions, served from our own origin so
@@ -693,6 +754,28 @@ async def openapi():
                 "SEC EDGAR insider activity: Form 4 transactions (P/S) and Form 3 "
                 "openings in the window, ranked, live source link per row", "get",
                 path_param="ticker"),
+            "/georeview/{lat}/{lon}": {
+                "get": {"summary": "Geolocation review (basic)",
+                        "x402": {"price": f"${PRICE_GEO}", "network": "eip155:8453",
+                                   "asset": "USDC", "payTo": PAYTO},
+                        "parameters": [{"name": "lat", "in": "path", "required": True,
+                                        "schema": {"type": "number"}},
+                                       {"name": "lon", "in": "path", "required": True,
+                                        "schema": {"type": "number"}}],
+                        "responses": {"200": {"description": "JSON result"},
+                                       "402": {"description": "payment required (x402 v2)"}}}
+            },
+            "/georeview/{lat}/{lon}/full": {
+                "get": {"summary": "Geolocation review (full)",
+                        "x402": {"price": f"${PRICE_GEO_FULL}", "network": "eip155:8453",
+                                   "asset": "USDC", "payTo": PAYTO},
+                        "parameters": [{"name": "lat", "in": "path", "required": True,
+                                        "schema": {"type": "number"}},
+                                       {"name": "lon", "in": "path", "required": True,
+                                        "schema": {"type": "number"}}],
+                        "responses": {"200": {"description": "JSON result"},
+                                       "402": {"description": "payment required (x402 v2)"}}}
+            },
         },
         "components": {},
     })
@@ -708,7 +791,9 @@ async def x402json():
                                      "dossier": "$0.05",
                                      "scan": f"${PRICE}",
                                      "intel": f"${PRICE_INTEL}",
-                                     "edgar": f"${PRICE_EDGAR}"},
+                                     "edgar": f"${PRICE_EDGAR}",
+                                     "geo": f"${PRICE_GEO}",
+                                     "geo_full": f"${PRICE_GEO_FULL}"},
                          "network": ["eip155:8453", "eip155:84532"],
                          "facilitator": FACILITATOR_URL, "bazaar": True,
                          "endpoint": "/scan",
@@ -797,6 +882,12 @@ def _agent_card():
             "edgar": {"method": "GET", "path": "/edgar/{ticker}",
                       "price": f"${PRICE_EDGAR}", "input": {"ticker": "string",
                                                             "days": "int (default 30)"}},
+            "georeview": {"method": "GET", "path": "/georeview/{lat}/{lon}",
+                          "price": f"${PRICE_GEO}",
+                          "input": {"lat": "number", "lon": "number"}},
+            "georeview_full": {"method": "GET", "path": "/georeview/{lat}/{lon}/full",
+                               "price": f"${PRICE_GEO_FULL}",
+                               "input": {"lat": "number", "lon": "number"}},
         },
         "free_preview": "/preview/{domain}",
         "stable_discovery": ["https://domainscan-x402.vercel.app",
@@ -880,6 +971,22 @@ async def mcp_manifest():
                                                       "default": 30}},
                               "required": ["ticker"]},
              "price": f"${PRICE_EDGAR}"},
+            {"name": "georeview",
+             "description": ("Deterministic geolocation review: nearest place (Nominatim), DEM elevation and local terrain relief (SRTM), evidence-only site flags. $0.05"),
+             "endpoint": "GET /georeview/{lat}/{lon}",
+             "input_schema": {"type": "object",
+                              "properties": {"lat": {"type": "number", "example": 51.5074},
+                                             "lon": {"type": "number", "example": -0.1278}},
+                              "required": ["lat", "lon"]},
+             "price": f"${PRICE_GEO}"},
+            {"name": "georeview_full",
+             "description": ("Full geolocation review: place + terrain + 30-day climate window + satellite-imagery availability. $0.10"),
+             "endpoint": "GET /georeview/{lat}/{lon}/full",
+             "input_schema": {"type": "object",
+                              "properties": {"lat": {"type": "number", "example": 51.5074},
+                                             "lon": {"type": "number", "example": -0.1278}},
+                              "required": ["lat", "lon"]},
+             "price": f"${PRICE_GEO_FULL}"},
             {"name": "domain_preview",
              "description": "Free live sample of the snapshot output, no payment.",
              "endpoint": "GET /preview/{domain}", "input_schema": dom, "price": "free"},
@@ -898,7 +1005,9 @@ async def x402json():
                                      "dossier": "$0.05",
                                      "scan": f"${PRICE}",
                                      "intel": f"${PRICE_INTEL}",
-                                     "edgar": f"${PRICE_EDGAR}"},
+                                     "edgar": f"${PRICE_EDGAR}",
+                                     "geo": f"${PRICE_GEO}",
+                                     "geo_full": f"${PRICE_GEO_FULL}"},
                          "network": ["eip155:8453", "eip155:84532"],
                          "facilitator": FACILITATOR_URL, "bazaar": True,
                          "endpoint": "/scan",
