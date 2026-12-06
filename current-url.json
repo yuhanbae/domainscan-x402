@@ -2,9 +2,9 @@
   "service": "domainscan-x402",
   "description": "Stable, machine-readable pointer to the CURRENT live x402 endpoint. The live endpoint sits behind a rotating tunnel (its public IP rotates), so this file \u2014 served from a stable GitHub Pages URL \u2014 is the reliable way for an agent or crawler to find the endpoint that is up right now. Fetch this URL, read `live`, then request `.well-known/x402.json` on that host.",
   "stable_url": "https://yuhanbae.github.io/domainscan-x402/current-url.json",
-  "live": "https://yuwxn7-ip-146-0-234-162.tunnelmole.net",
+  "live": "https://p605ic-ip-146-0-234-162.tunnelmole.net",
   "live_verified": true,
-  "verified_at": "2026-12-05T18:59:54Z",
+  "verified_at": "2026-12-06T00:36:37Z",
   "health_code": 200,
   "well_known": {
     "x402": "/.well-known/x402.json",
@@ -32,7 +32,7 @@
     "eip155:421614"
   ],
   "asset": "USDC (USD Coin)",
-  "updated_utc": "2026-12-05T18:59:54Z",
+  "updated_utc": "2026-12-06T00:36:37Z",
   "stable_vercel": "https://domainscan-x402.vercel.app",
   "product_lines": {
     "domain_intelligence": "RDAP/WHOIS/DNS/TLS/EDGAR",
