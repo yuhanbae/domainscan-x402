@@ -43,6 +43,80 @@ RDAP_IANA = "https://rdap.iana.org/domain/"
 UA = "domainscan-x402/1.0 (+x402)"
 MAX_BULK = 10
 
+# --------------------------------------------------------------- response cache
+# Why this exists (measured 2026-12-07): through the Vercel front door, an
+# uncached GET /profile/{domain} took 25.3 s and died with
+# FUNCTION_INVOCATION_TIMEOUT (504) - i.e. a paying buyer's request never
+# delivered. Registration/DNS/posture data changes on the order of days, so a
+# short TTL loses no real accuracy and makes repeat calls instant.
+import os as _os
+import threading as _threading
+
+_TTL = {"rdap": 900, "whois": 3600, "dns": 300, "posture": 300, "tls": 900}
+_mem: dict = {}
+_mem_lock = _threading.Lock()
+_CACHE_DIR = _os.environ.get("DOMINTEL_CACHE_DIR",
+                             _os.path.expanduser("~/.domintel-cache"))
+
+
+def _cache_key(kind: str, arg: str) -> str:
+    import hashlib
+    return hashlib.sha256(f"{kind}|{arg}".encode()).hexdigest()[:40]
+
+
+def _disk_get(kind: str, arg: str, ttl: int):
+    try:
+        p = _os.path.join(_CACHE_DIR, _cache_key(kind, arg) + ".json")
+        import json as _j
+        with open(p) as f:
+            blob = _j.load(f)
+        if float(blob.get("ts", 0)) + ttl > time_time():
+            return blob.get("val")
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _disk_put(kind: str, arg: str, val) -> None:
+    try:
+        _os.makedirs(_CACHE_DIR, exist_ok=True)
+        import json as _j
+        p = _os.path.join(_CACHE_DIR, _cache_key(kind, arg) + ".json")
+        tmp = p + ".%d.tmp" % _os.getpid()
+        with open(tmp, "w") as f:
+            _j.dump({"kind": kind, "arg": arg, "ts": time_time(), "val": val}, f)
+        _os.replace(tmp, p)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def time_time() -> float:
+    import time
+    return time.time()
+
+
+def cached(kind: str, arg: str, fn):
+    """TTL cache with in-process and on-disk layers. Returns (value, from_cache).
+    A function that returns an explicit error is NOT cached, so a transient
+    upstream failure is retried on the next call instead of being frozen in."""
+    ttl = _TTL.get(kind, 300)
+    with _mem_lock:
+        hit = _mem.get((kind, arg))
+        if hit and hit[0] + ttl > time_time():
+            return hit[1], True
+    v = _disk_get(kind, arg, ttl)
+    if v is not None:
+        with _mem_lock:
+            _mem[(kind, arg)] = (time_time(), v)
+        return v, True
+    v = fn()
+    if isinstance(v, dict) and v.get("error") and "cached" not in v:
+        return v, False
+    with _mem_lock:
+        _mem[(kind, arg)] = (time_time(), v)
+    _disk_put(kind, arg, v)
+    return v, False
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -166,15 +240,36 @@ def mail_posture(domain: str) -> dict:
 
 # ------------------------------------------------------------- the four products
 def profile(domain: str) -> dict:
-    """$0.01 — RDAP registration facts, A records, nameservers, posture flags."""
+    """$0.01 — RDAP registration facts, A records, nameservers, posture flags.
+
+    dns() and mail_posture() run concurrently: they are independent lookups and
+    doing them in sequence is what pushed this route past the front-door's
+    function timeout (25.3 s uncached, 504)."""
     d = normalise(domain)
     if not d:
         return {"error": "invalid domain"}
-    r = rdap(d)
+    r, r_cached = cached("rdap", d, lambda: rdap(d))
+    box: dict = {}
+
+    def _dns():
+        v, c = cached("dns", d, lambda: dns(d))
+        box["dns"], box["dns_cached"] = v, c
+
+    def _mp():
+        v, c = cached("posture", d, lambda: mail_posture(d))
+        box["mail_posture"], box["mail_posture_cached"] = v, c
+
+    ts = [_threading.Thread(target=_dns), _threading.Thread(target=_mp)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
     res = {"domain": d, "scanned_at_utc": _now(),
            "registration": r,
-           "dns": dns(d),
-           "mail_posture": mail_posture(d)}
+           "dns": box.get("dns"),
+           "mail_posture": box.get("mail_posture"),
+           "cache": {"registration": r_cached, "dns": box.get("dns_cached"),
+                     "mail_posture": box.get("mail_posture_cached")}}
     if "error" in r:
         res["registration_available"] = False
     else:
@@ -191,7 +286,7 @@ def bulk(domains) -> dict:
     ds = [x for x in ds if x]
     rows = []
     for d in ds:
-        r = rdap(d)
+        r, _c = cached("rdap", d, lambda: rdap(d))
         rows.append({"domain": d,
                      "registered": bool(r.get("registered")),
                      "creation_date": r.get("registered"),
@@ -222,20 +317,57 @@ def intel(domain: str) -> dict:
     res = {"domain": d, "scanned_at_utc": _now(), "product": "full-intel-profile"}
     if _whois is None:
         res["whois_error"] = _import_err
-    res["rdap"] = rdap(d)
-    res["dns"] = dns(d)
-    res["tls"] = tls_san(d)
-    res["mail_posture"] = mail_posture(d)
+    # All four lookups are independent; run them together so the slowest one
+    # (WHOIS over TCP:43) does not stack on top of the others. Uncached this
+    # route was >25 s and timed out at the front door.
+    box: dict = {}
+
+    def _rdap():
+        v, c = cached("rdap", d, lambda: rdap(d))
+        box["rdap"], box["rdap_cached"] = v, c
+
+    def _dns():
+        v, c = cached("dns", d, lambda: dns(d))
+        box["dns"], box["dns_cached"] = v, c
+
+    def _tls():
+        v, c = cached("tls", d, lambda: tls_san(d))
+        box["tls"], box["tls_cached"] = v, c
+
+    def _mp():
+        v, c = cached("posture", d, lambda: mail_posture(d))
+        box["mail_posture"], box["mp_cached"] = v, c
+
+    jobs = [_rdap, _dns, _tls, _mp]
     if _whois is not None:
-        try:
-            w = _whois(d)
-            res["whois_registry_record"] = {k: v for k, v in (w or {}).items()
-                                            if k in ("registrar", "name_server",
-                                                     "domain_status", "dnssec",
-                                                     "created", "expires",
-                                                     "updated", "whois_server")}
-        except Exception as e:  # noqa: BLE001
-            res["whois_error"] = str(e)[:80]
+        def _whois_job():
+            try:
+                w, c = cached("whois", d, lambda: _whois(d))
+            except Exception as e:  # noqa: BLE001
+                box["whois_err"] = str(e)[:80]
+                return
+            box["whois"] = w
+            box["whois_cached"] = c
+        jobs.append(_whois_job)
+    ts = [_threading.Thread(target=j) for j in jobs]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    res["rdap"] = box.get("rdap")
+    res["dns"] = box.get("dns")
+    res["tls"] = box.get("tls")
+    res["mail_posture"] = box.get("mail_posture")
+    if box.get("whois_err"):
+        res["whois_error"] = box["whois_err"]
+    if box.get("whois") is not None:
+        res["whois_registry_record"] = {k: v for k, v in (box["whois"] or {}).items()
+                                        if k in ("registrar", "name_server",
+                                                 "domain_status", "dnssec",
+                                                 "created", "expires",
+                                                 "updated", "whois_server")}
+    res["cache"] = {k: box.get(k) for k in ("rdap_cached", "dns_cached", "tls_cached",
+                                            "mp_cached", "whois_cached")}
     try:
         raw = subprocess.run(["getent", "hosts", d], capture_output=True,
                              text=True, timeout=8).stdout

@@ -214,8 +214,66 @@ def _preview(ctx):
 
 
 def _preview_body(dom):
+    """Free preview inside every 402 body.
+
+    MEASURED 2026-12-07: the old preview ran the full paid pipeline (crt.sh with
+    3 attempts x 2 query forms plus 2 s sleeps, a TLS handshake, an HTTP probe
+    and a WHOIS query) synchronously on EVERY unpaid request - 45-50 s per
+    call, so any buyer or evaluating agent that used a normal HTTP timeout saw
+    a dead service (504 at the front door) instead of a sales pitch. A preview
+    that never arrives cannot convert.
+
+    Now: only the cached, cheap, authoritative lookups (RDAP registration,
+    A records, SPF/DMARC posture), which answer in ~2.5 s cold and ~0.01 s
+    warm. crt.sh / live TLS / HTTP probe stay behind the paywall, and the
+    preview says so instead of pretending to be the full product."""
+    t0 = time.time()
+    prev = None
+    try:
+        if _di is not None:
+            p = _di.profile(dom)
+            prev = {
+                "domain": dom,
+                "registration": p.get("registration"),
+                "registration_available": p.get("registration_available"),
+                "domain_age_days": p.get("domain_age_days"),
+                "dns": p.get("dns"),
+                "mail_posture": p.get("mail_posture"),
+                "source_cache": p.get("cache"),
+            }
+            # crt.sh subdomains only if a fresh answer is already cached: an
+            # unpaid preview must never wait on the flaky cert-transparency
+            # logs, but a warm hit costs nothing.
+            try:
+                now = time.time()
+                for form in ("q", "d"):
+                    k = f"https://crt.sh/?{form}={urllib.parse.quote(dom)}&output=json"
+                    with _HTTP_LOCK:
+                        hit = _HTTP_CACHE.get(k)
+                    if hit and now - hit[0] < 1800:
+                        names = set()
+                        for r in json.loads(hit[2]):
+                            for n in r.get("name_value", "").split("\n"):
+                                n = n.strip()
+                                if n:
+                                    names.add(n.lstrip("*."))
+                        prev["crt_sh_subdomains"] = sorted(names)[:25]
+                        prev["crt_sh_subdomains_total"] = len(names)
+                        break
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception as e:  # noqa: BLE001
+        prev = {"domain": dom, "preview_error": str(e)[:80]}
+    prev_ms = int((time.time() - t0) * 1000)
     return {"note": "unpaid preview - full snapshot on payment",
-            "preview": scan(dom),
+            "preview": prev,
+            "preview_built_ms": prev_ms,
+            "preview_source": "cached RDAP + DNS + SPF/DMARC lookups",
+            "deferred_until_paid": ["crt.sh subdomains and cert count",
+                                    "live TLS SANs and certificate dates",
+                                    "HTTP probe of the site",
+                                    "WHOIS registry record",
+                                    "EDGAR / geo products"],
             "price_usd": PRICE,
             "payment_networks": ["base (eip155:8453)", "base-sepolia (eip155:84532)"],
             "how_to_pay": "send x402 v2 PAYMENT-SIGNATURE header (or X-PAYMENT v1)"}
@@ -247,7 +305,12 @@ bazaar_profile = declare_discovery_extension(
                         "properties": {"domain": {"type": "string",
                                                   "example": "solana.com"}},
                         "required": ["domain"]})
+# FIXED 2026-12-07: this declaration shipped an input_schema that REQUIRED
+# "domains" but no `input` example, so the facilitator's schema validator
+# rejected it ("input/body: 'domains' is a required property") and the route was
+# never catalogued - an invalid declaration is refused before any probe happens.
 bazaar_bulk = declare_discovery_extension(
+    input={"domains": ["solana.com", "github.com"]},
     input_schema={"type": "object",
                   "properties": {"domains": {"type": "array",
                                              "items": {"type": "string"}}},
@@ -259,10 +322,15 @@ bazaar_edgar = declare_discovery_extension(
                                                   "example": "AAPL"}},
                         "required": ["ticker"]})
 
+# FIXED 2026-12-07: lat/lon arrive as URL path SEGMENTS, so the value the
+# runtime puts into the declaration is the string "2.35", which failed a
+# "type": "number" schema ("'2.35' is not of type 'number'") and kept both geo
+# routes out of the catalog. Declare them as strings; the decimal values live
+# in the description and in the example strings.
 bazaar_geo = declare_discovery_extension(
     path_params_schema={"type": "object",
-                        "properties": {"lat": {"type": "number", "example": 51.5074},
-                                       "lon": {"type": "number", "example": -0.1278}},
+                        "properties": {"lat": {"type": "string", "example": "48.85"},
+                                       "lon": {"type": "string", "example": "2.35"}},
                         "required": ["lat", "lon"]})
 
 
@@ -344,6 +412,54 @@ routes = {
 app = FastAPI(title="domainscan-x402")
 
 
+# --------------------------------------------------------------------------
+# Public-host rewrite (added 2026-12-07, this is the discovery blocker).
+#
+# The x402 middleware builds the declaration's resource.url from the request
+# URL it actually sees. Behind the Vercel front door the service therefore saw
+# its own tunnel host, so every 402 declared
+#   resource.url = https://<random>.trycloudflare.com/...
+# which the PayAI catalog REFUSES on host policy ("resource_host_ephemeral":
+# trycloudflare.com and similar preview/tunnel hosts are never listed). The
+# service was consequently invisible in the catalog no matter how many buyers
+# paid: the declaration that would have listed it could never be admitted.
+#
+# Fix: rewrite the ASGI scope so the request's own URL is the STABLE public
+# front door (PUBLIC_URL) before the payment middleware reads it. Path and
+# query are untouched, so routes and previews are unaffected. This is declared
+# host, not trust: nothing security-relevant derives from the Host header.
+# --------------------------------------------------------------------------
+_PUBLIC_BASE = os.environ.get("PUBLIC_URL", "https://domainscan-x402.vercel.app")
+_pb = urllib.parse.urlsplit(_PUBLIC_BASE)
+PUBLIC_SCHEME = _pb.scheme or "https"
+PUBLIC_NETLOC = _pb.netloc
+
+
+def _apply_public_host(request) -> None:
+    """Make the request present itself on the STABLE public front door.
+
+    Called at the very top of the x402 middleware, i.e. before the payment
+    middleware builds the declaration, so `resource.url` is the public host and
+    not this device's tunnel host. Starlette caches `request._url` on first
+    access, so the cache entry is dropped after the scope is rewritten.
+    """
+    if not PUBLIC_NETLOC or (request.url.hostname or "") == PUBLIC_NETLOC:
+        return
+    scope = request.scope
+    host_part, _, port_part = PUBLIC_NETLOC.partition(":")
+    scope["scheme"] = PUBLIC_SCHEME
+    scope["server"] = (host_part, int(port_part) if port_part else 443)
+    scope["headers"] = [
+        (k, v) for k, v in scope.get("headers", [])
+        if k.lower() not in (b"host", b"x-forwarded-host", b"x-forwarded-proto")
+    ] + [(b"host", PUBLIC_NETLOC.encode()),
+         (b"x-forwarded-proto", PUBLIC_SCHEME.encode())]
+    try:
+        del request._url          # drop the cached URL so it is rebuilt
+    except Exception:  # noqa: BLE001
+        pass
+
+
 facilitator = HTTPFacilitatorClient(FacilitatorConfig(url=FACILITATOR_URL))
 server = register_exact_evm_server(
     x402ResourceServer(facilitator),
@@ -353,6 +469,7 @@ server = register_exact_evm_server(
 
 @app.middleware("http")
 async def x402_middleware(request, call_next):
+    _apply_public_host(request)   # must run BEFORE the declaration is built
     resp = await payment_middleware(routes, server)(request, call_next)
     # Settlement-grade accounting: a paid route only runs AFTER the middleware
     # settled the payment, so a 200 leaving here IS a settled sale. Never log
@@ -729,8 +846,12 @@ async def openapi():
                                            "resources / $3,831.32 median $0.01; SEC-EDGAR-insider "
                                            "keywords 1,566 resources / $9,382.48 median $0.01, "
                                            "settled operators observed at $0.02-$0.25")}},
-        "servers": [{"url": os.environ.get("PUBLIC_URL",
-                                          "https://adware-pressing-gene-house.trycloudflare.com")}],
+        # FIXED 2026-12-07: the default public base was a long-dead trycloudflare
+        # host. The documented base is the STABLE front door (a normal public
+        # hostname); a *.trycloudflare.com URL is refused by the PayAI catalog's
+        # host policy ("resource_host_ephemeral"), so it can never be listed.
+        "servers": [{"url": os.environ.get(
+            "PUBLIC_URL", "https://domainscan-x402.vercel.app")}],
         "paths": {
             "/profile/{domain}": _oa_op(PRICE_PROFILE,
                 "RDAP registration profile: registrar, creation/expiry dates, "
@@ -861,7 +982,7 @@ def _agent_card():
                         "SPF/DMARC posture, subdomains and cert counts. USDC on Base "
                         "over x402 v2, no account or API key."),
         "url": os.environ.get("PUBLIC_URL",
-                              "https://adware-pressing-gene-house.trycloudflare.com"),
+                              "https://domainscan-x402.vercel.app"),
         "version": "2.0.0",
         "capabilities": {"x402": {"scheme": "exact", "networks": [
             {"network": n, "asset": USDC_BY_CHAIN[n], "payTo": PAYTO}

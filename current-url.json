@@ -4,7 +4,7 @@
   "stable_url": "https://yuhanbae.github.io/domainscan-x402/current-url.json",
   "live": "https://oven-mountains-gibraltar-relatively.trycloudflare.com",
   "live_verified": true,
-  "verified_at": "2026-12-07T08:56:47Z",
+  "verified_at": "2026-12-07T10:30:08Z",
   "health_code": 200,
   "well_known": {
     "x402": "/.well-known/x402.json",
@@ -32,7 +32,7 @@
     "eip155:421614"
   ],
   "asset": "USDC (USD Coin)",
-  "updated_utc": "2026-12-07T08:56:47Z",
+  "updated_utc": "2026-12-07T10:30:08Z",
   "stable_vercel": "https://domainscan-x402.vercel.app",
   "product_lines": {
     "domain_intelligence": "RDAP/WHOIS/DNS/TLS/EDGAR",
