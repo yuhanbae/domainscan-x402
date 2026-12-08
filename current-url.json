@@ -1,10 +1,10 @@
 {
   "service": "domainscan-x402",
-  "description": "Stable, machine-readable pointer to the CURRENT live x402 endpoint. The live endpoint sits behind a rotating tunnel (its public IP rotates), so this file — served from a stable GitHub Pages URL — is the reliable way for an agent or crawler to find the endpoint that is up right now. Fetch this URL, read `live`, then request `.well-known/x402.json` on that host.",
+  "description": "Stable, machine-readable pointer to the CURRENT live x402 endpoint. The live endpoint sits behind a rotating tunnel (its public IP rotates), so this file \u2014 served from a stable GitHub Pages URL \u2014 is the reliable way for an agent or crawler to find the endpoint that is up right now. Fetch this URL, read `live`, then request `.well-known/x402.json` on that host.",
   "stable_url": "https://yuhanbae.github.io/domainscan-x402/current-url.json",
-  "live": "https://jeff-ist-cloud-combine.trycloudflare.com",
+  "live": "https://collar-producer-fred-tackle.trycloudflare.com",
   "live_verified": true,
-  "verified_at": "2026-12-08T06:15:55Z",
+  "verified_at": "2026-12-08T07:18:35Z",
   "health_code": 200,
   "well_known": {
     "x402": "/.well-known/x402.json",
@@ -32,7 +32,7 @@
     "eip155:421614"
   ],
   "asset": "USDC (USD Coin)",
-  "updated_utc": "2026-12-08T06:15:55Z",
+  "updated_utc": "2026-12-08T07:18:35Z",
   "stable_vercel": "https://domainscan-x402.vercel.app",
   "product_lines": {
     "domain_intelligence": "RDAP/WHOIS/DNS/TLS/EDGAR",
