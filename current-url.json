@@ -2,9 +2,9 @@
   "service": "domainscan-x402",
   "description": "Stable, machine-readable pointer to the CURRENT live x402 endpoint. The live endpoint sits behind a rotating tunnel (its public IP rotates), so this file \u2014 served from a stable GitHub Pages URL \u2014 is the reliable way for an agent or crawler to find the endpoint that is up right now. Fetch this URL, read `live`, then request `.well-known/x402.json` on that host.",
   "stable_url": "https://yuhanbae.github.io/domainscan-x402/current-url.json",
-  "live": "https://api.trycloudflare.com",
+  "live": "https://reserved-pounds-hero-media.trycloudflare.com",
   "live_verified": true,
-  "verified_at": "2026-12-09T03:02:36Z",
+  "verified_at": "2026-12-09T12:45:47Z",
   "health_code": 200,
   "well_known": {
     "x402": "/.well-known/x402.json",
@@ -32,11 +32,12 @@
     "eip155:421614"
   ],
   "asset": "USDC (USD Coin)",
-  "updated_utc": "2026-12-09T03:02:36Z",
+  "updated_utc": "2026-12-09T12:45:47Z",
   "stable_vercel": "https://domainscan-x402.vercel.app",
   "product_lines": {
     "domain_intelligence": "RDAP/WHOIS/DNS/TLS/EDGAR",
     "geolocation_review": "place + terrain + climate + imagery (keyless public APIs)"
   },
-  "hosted_on": "Termux/Android (local svc.py + cloudflared quick tunnel)"
+  "hosted_on": "Termux/Android (local svc.py + cloudflared quick tunnel)",
+  "well_known_ok": 200
 }
