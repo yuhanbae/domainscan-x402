@@ -386,6 +386,49 @@ routes = {
         "extensions": bazaar_ext,
         "unpaid_response_body": unpaid_body,
     },
+
+    # 2026-12-09: REST-shaped aliases. Real inbound probes hit POST /api/scan and
+    # got 404 (the route did not exist), which lost a paying customer one guess
+    # away. Each alias is declared HERE, not only as a decorator, because
+    # payment_middleware settles a request only when its "METHOD /path/:param"
+    # key is in this dict: an alias registered only as a route serves the paid
+    # product for free. Same accepts, same extensions, same preview as canonical.
+    "POST /api/scan": {
+        "accepts": ACCEPTS,
+        "description": "Alias of POST /scan (same passive domain-exposure snapshot).",
+        "extensions": bazaar_ext,
+        "unpaid_response_body": unpaid_body,
+    },
+    "GET /api/dossier/:domain": {
+        "accepts": ACCEPTS,
+        "description": "Alias of GET /dossier/:domain, callable by GET so the catalog probe can verify the paywall.",
+        "extensions": bazaar_ext_get,
+        "unpaid_response_body": _preview_get,
+    },
+    "POST /api/bulk": {
+        "accepts": _acc(PRICE_BULK),
+        "description": "Alias of POST /bulk: up to 10 domains in one call. $0.03 USDC.",
+        "extensions": bazaar_bulk,
+        "unpaid_response_body": unpaid_body,
+    },
+    "GET /api/profile/:domain": {
+        "accepts": _acc(PRICE_PROFILE),
+        "description": "Alias of GET /profile/:domain: RDAP registration profile. $0.01 USDC.",
+        "extensions": bazaar_profile,
+        "unpaid_response_body": _preview_get,
+    },
+    "GET /api/intel/:domain": {
+        "accepts": _acc(PRICE_INTEL),
+        "description": "Alias of GET /intel/:domain: one-call domain intelligence. $0.10 USDC.",
+        "extensions": bazaar_profile,
+        "unpaid_response_body": _preview_get,
+    },
+    "GET /api/edgar/:ticker": {
+        "accepts": _acc(PRICE_EDGAR),
+        "description": "Alias of GET /edgar/:ticker: SEC EDGAR insider activity. $0.10 USDC.",
+        "extensions": bazaar_edgar,
+        "unpaid_response_body": _preview_edgar,
+    },
     "GET /edgar/:ticker": {
         "accepts": _acc(PRICE_EDGAR),
         "description": ("SEC EDGAR insider activity for one ticker from the filing "
@@ -618,6 +661,40 @@ async def dossier_route(domain: str):
 @app.post("/scan")
 async def scan_route(payload: dict):
     return JSONResponse(_scan_and_log(payload.get("domain", "")))
+
+
+# 2026-12-09: external agents were probing /api/scan and friends and getting 404
+# (svc-termux.log shows real inbound hits). The catalog advertises the bare paths,
+# but a REST-shaped guess is a paying customer one guess away, so both spellings
+# answer. Same handler, same paywall - the middleware settles before either route.
+@app.post("/api/scan")
+async def api_scan_route(payload: dict):
+    return JSONResponse(_scan_and_log(payload.get("domain", "")))
+
+
+@app.get("/api/dossier/{domain}")
+async def api_dossier_route(domain: str):
+    return JSONResponse(_scan_and_log(domain))
+
+
+@app.post("/api/bulk")
+async def api_bulk_route(payload: dict):
+    return await bulk_route(payload)
+
+
+@app.get("/api/profile/{domain}")
+async def api_profile_route(domain: str):
+    return await profile_route(domain)
+
+
+@app.get("/api/intel/{domain}")
+async def api_intel_route(domain: str):
+    return await intel_route(domain)
+
+
+@app.get("/api/edgar/{ticker}")
+async def api_edgar_route(ticker: str):
+    return await edgar_route(ticker)
 
 
 def _scan_and_log(dom):
